@@ -1,0 +1,248 @@
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import type { Order, OrderItem, SavedAddress, UserProfile, DeliverySlot, UnavailablePreference } from '../types';
+import { loadFromStorage, saveToStorage, removeFromStorage } from '../services/storage';
+import { DELIVERY_FEE } from '../data/constants';
+import { getProductById } from '../data/products';
+import { getShopById } from '../data/shops';
+
+interface AuthContextValue {
+  user: UserProfile | null;
+  isAuthenticated: boolean;
+  login: (email: string, password: string) => { ok: boolean; message?: string };
+  register: (data: { firstName: string; lastName: string; email: string; phone: string; password: string }) => { ok: boolean; message?: string };
+  loginDemo: () => void;
+  logout: () => void;
+  updateProfile: (patch: Partial<UserProfile>) => void;
+  addAddress: (address: Omit<SavedAddress, 'id'>) => void;
+  removeAddress: (id: string) => void;
+  orders: Order[];
+  placeOrder: (payload: {
+    customer: { firstName: string; lastName: string; phone: string; email: string };
+    address: { line1: string; line2?: string; postalCode: string; city: string };
+    slot: DeliverySlot;
+    instructions?: string;
+    unavailablePreference: UnavailablePreference;
+    items: { productId: string; quantity: number }[];
+  }) => Order | null;
+  getOrderById: (id: string) => Order | undefined;
+  updateOrderStatus: (id: string, status: Order['status']) => void;
+  reorderItems: (orderId: string) => { productId: string; quantity: number }[];
+}
+
+const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+function uid(prefix = 'id'): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}`;
+}
+
+function pickupCode(): string {
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+const DEMO_USER: UserProfile = {
+  firstName: 'Aminata',
+  lastName: 'Diallo',
+  email: 'aminata.demo@kwata.fr',
+  phone: '06 00 00 00 00',
+  addresses: [
+    {
+      id: 'addr_demo_1',
+      label: 'Domicile',
+      line1: '12 rue de la Madeleine',
+      postalCode: '69007',
+      city: 'Lyon',
+    },
+  ],
+};
+
+function seedDemoOrders(): Order[] {
+  const bobolo = getProductById('p-bobolo');
+  const plantain = getProductById('p-plantain-mur');
+  const bissap = getProductById('p-bissap');
+  const shop1 = getShopById('maison-manioc');
+  const shop2 = getShopById('soleil-dafrique');
+  const shop3 = getShopById('chez-aissatou');
+  const items: OrderItem[] = [
+    { productId: 'p-bobolo', name: bobolo?.name || 'Bobolo', price: bobolo?.price || 3.5, quantity: 2, image: bobolo?.image || '', shopName: shop1?.name || 'Maison Manioc' },
+    { productId: 'p-plantain-mur', name: plantain?.name || 'Plantain mûr', price: plantain?.price || 2.99, quantity: 1, image: plantain?.image || '', shopName: shop2?.name || 'Soleil d’Afrique' },
+    { productId: 'p-bissap', name: bissap?.name || 'Jus de bissap', price: bissap?.price || 3, quantity: 2, image: bissap?.image || '', shopName: shop3?.name || 'Chez Aïssatou' },
+  ];
+  const subtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
+  return [
+    {
+      id: 'KW-2026-001',
+      createdAt: new Date(Date.now() - 1000 * 60 * 60 * 26).toISOString(),
+      status: 'delivered',
+      items,
+      subtotal,
+      deliveryFee: DELIVERY_FEE,
+      total: subtotal + DELIVERY_FEE,
+      customer: { firstName: 'Aminata', lastName: 'Diallo', phone: '06 00 00 00 00', email: 'aminata.demo@kwata.fr' },
+      address: { line1: '12 rue de la Madeleine', postalCode: '69007', city: 'Lyon' },
+      slot: { id: 'lun-ven-18-21', label: 'Lundi au vendredi — 18 h à 21 h', day: 'Lundi au vendredi', time: '18 h – 21 h' },
+      instructions: 'Laisser au gardien si absent.',
+      unavailablePreference: 'replace',
+      pickupCode: '4281',
+      isDemo: true,
+    },
+  ];
+}
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<UserProfile | null>(() => loadFromStorage<UserProfile | null>('user', null));
+  const [orders, setOrders] = useState<Order[]>(() => loadFromStorage<Order[]>('orders', []));
+
+  useEffect(() => { saveToStorage('user', user); }, [user]);
+  useEffect(() => { saveToStorage('orders', orders); }, [orders]);
+
+  const login = (email: string, _password: string) => {
+    if (!email.trim()) return { ok: false, message: 'Veuillez saisir votre adresse e-mail.' };
+    // Demo: any credentials "work" - create a lightweight profile if none
+    const existing = loadFromStorage<UserProfile | null>('user', null);
+    if (existing && existing.email.toLowerCase() === email.toLowerCase()) {
+      setUser(existing);
+      return { ok: true };
+    }
+    const nameFromEmail = email.split('@')[0] || 'Client';
+    const profile: UserProfile = {
+      firstName: nameFromEmail.charAt(0).toUpperCase() + nameFromEmail.slice(1, 8),
+      lastName: '',
+      email,
+      phone: '',
+      addresses: [],
+    };
+    setUser(profile);
+    return { ok: true };
+  };
+
+  const register = (data: { firstName: string; lastName: string; email: string; phone: string; password: string }) => {
+    if (!data.email.trim() || !data.firstName.trim()) {
+      return { ok: false, message: 'Veuillez renseigner au moins votre prénom et votre e-mail.' };
+    }
+    const profile: UserProfile = {
+      firstName: data.firstName.trim(),
+      lastName: data.lastName.trim(),
+      email: data.email.trim(),
+      phone: data.phone.trim(),
+      addresses: [],
+    };
+    setUser(profile);
+    return { ok: true };
+  };
+
+  const loginDemo = () => {
+    setUser(DEMO_USER);
+    setOrders((prev) => {
+      if (prev.length > 0) return prev;
+      const seeded = seedDemoOrders();
+      saveToStorage('orders', seeded);
+      return seeded;
+    });
+  };
+
+  const logout = () => {
+    setUser(null);
+    removeFromStorage('user');
+    // keep orders in storage for demo continuity? remove for privacy
+    // We'll keep orders but user is logged out; they remain in localStorage.
+  };
+
+  const updateProfile = (patch: Partial<UserProfile>) => {
+    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
+
+  const addAddress = (address: Omit<SavedAddress, 'id'>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      return { ...prev, addresses: [...prev.addresses, { ...address, id: uid('addr') }] };
+    });
+  };
+
+  const removeAddress = (id: string) => {
+    setUser((prev) => (prev ? { ...prev, addresses: prev.addresses.filter((a) => a.id !== id) } : prev));
+  };
+
+  const placeOrder: AuthContextValue['placeOrder'] = (payload) => {
+    const items: OrderItem[] = payload.items
+      .map((i) => {
+        const p = getProductById(i.productId);
+        if (!p) return null;
+        const shop = getShopById(p.shopId);
+        return {
+          productId: p.id,
+          name: p.name,
+          price: p.price,
+          quantity: i.quantity,
+          image: p.image,
+          shopName: shop?.name || 'Boutique',
+        };
+      })
+      .filter(Boolean) as OrderItem[];
+
+    if (items.length === 0) return null;
+    const subtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
+    const order: Order = {
+      id: `KW-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`,
+      createdAt: new Date().toISOString(),
+      status: 'received',
+      items,
+      subtotal,
+      deliveryFee: DELIVERY_FEE,
+      total: subtotal + DELIVERY_FEE,
+      customer: payload.customer,
+      address: payload.address,
+      slot: payload.slot,
+      instructions: payload.instructions,
+      unavailablePreference: payload.unavailablePreference,
+      pickupCode: pickupCode(),
+      isDemo: true,
+    };
+    setOrders((prev) => [order, ...prev]);
+    return order;
+  };
+
+  const getOrderById = (id: string) => orders.find((o) => o.id === id);
+
+  const updateOrderStatus = (id: string, status: Order['status']) => {
+    setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
+  };
+
+  const reorderItems = (orderId: string) => {
+    const order = orders.find((o) => o.id === orderId);
+    if (!order) return [];
+    return order.items
+      .filter((i) => {
+        const p = getProductById(i.productId);
+        return p && p.inStock;
+      })
+      .map((i) => ({ productId: i.productId, quantity: i.quantity }));
+  };
+
+  const value = useMemo(
+    () => ({
+      user,
+      isAuthenticated: !!user,
+      login,
+      register,
+      loginDemo,
+      logout,
+      updateProfile,
+      addAddress,
+      removeAddress,
+      orders,
+      placeOrder,
+      getOrderById,
+      updateOrderStatus,
+      reorderItems,
+    }),
+    [user, orders]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within AuthProvider');
+  return ctx;
+}
