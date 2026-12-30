@@ -77,6 +77,7 @@ export function Footer() {
             <ul className="mt-4 space-y-3 text-sm">
               <li><Link to="/commercant" className="text-white/75 hover:text-plantain transition-colors">Espace commerçant</Link></li>
               <li><Link to="/livreur" className="text-white/75 hover:text-plantain transition-colors">Espace livreur</Link></li>
+              <li><Link to="/admin" className="text-white/75 hover:text-plantain transition-colors">Panel admin (démo)</Link></li>
               <li><Link to="/contact" className="text-white/75 hover:text-plantain transition-colors">Contact</Link></li>
               <li><Link to="/mentions-legales" className="text-white/75 hover:text-plantain transition-colors">Mentions légales</Link></li>
               <li><Link to="/confidentialite" className="text-white/75 hover:text-plantain transition-colors">Politique de confidentialité</Link></li>

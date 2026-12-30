@@ -13,6 +13,7 @@ import { AccountPage } from './pages/AccountPage';
 import { OrderTrackingPage } from './pages/OrderTrackingPage';
 import { MerchantPage } from './pages/MerchantPage';
 import { CourierPage } from './pages/CourierPage';
+import { AdminPage } from './pages/AdminPage';
 import { ContactPage } from './pages/ContactPage';
 import { LegalPage } from './pages/LegalPage';
 import { PrivacyPage } from './pages/PrivacyPage';
@@ -39,6 +40,7 @@ export default function App() {
           <Route path="/compte/commandes/:orderId" element={<OrderTrackingPage />} />
           <Route path="/commercant" element={<MerchantPage />} />
           <Route path="/livreur" element={<CourierPage />} />
+          <Route path="/admin" element={<AdminPage />} />
           <Route path="/contact" element={<ContactPage />} />
           <Route path="/mentions-legales" element={<LegalPage />} />
           <Route path="/confidentialite" element={<PrivacyPage />} />

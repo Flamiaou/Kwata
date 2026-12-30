@@ -253,6 +253,7 @@ export function AccountPage() {
               <Link to="/produits" className="btn-outline w-full !py-3">Découvrir les produits</Link>
               <Link to="/commercant" className="btn-ghost w-full justify-center text-sm">Voir l'espace commerçant (démo)</Link>
               <Link to="/livreur" className="btn-ghost w-full justify-center text-sm">Voir l'espace livreur (démo)</Link>
+              <Link to="/admin" className="btn-ghost w-full justify-center text-sm">Panel admin (démo)</Link>
             </div>
             {!lastOrder && <p className="mt-4 text-xs text-leaf/55">Vous n'avez pas encore de commande à recommander.</p>}
           </section>
