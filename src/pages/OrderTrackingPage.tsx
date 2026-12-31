@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router-dom';
 import { CheckCircle2, Circle, Clock, Package, Bike, Home, ChevronRight, Info } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { formatPrice, formatDate } from '../services/format';
+import { DeliveryMap } from '../components/DeliveryMap';
 import type { OrderStatus } from '../types';
 
 const STEPS: { status: OrderStatus; label: string; description: string; icon: typeof CheckCircle2 }[] = [
@@ -32,6 +33,14 @@ export function OrderTrackingPage() {
   }
 
   const current = statusIndex(order.status);
+
+  const courierText: Record<OrderStatus, string> = {
+    received: 'Le livreur récupérera votre panier à la boutique dès qu’il sera prêt.',
+    preparing: 'Le panier est en préparation à la boutique — le livreur attend sur place.',
+    ready: 'Panier prêt : le livreur est à la boutique.',
+    delivering: 'Le livreur est en route vers votre adresse (position simulée).',
+    delivered: 'Commande livrée à votre adresse (démo).',
+  };
 
   const advance = () => {
     const next = STEPS[current + 1];
@@ -109,6 +118,33 @@ export function OrderTrackingPage() {
           </div>
 
           <div className="space-y-6">
+            <div className="card p-6">
+              <h2 className="font-heading text-lg font-bold text-leaf flex items-center gap-2">
+                <Bike className="h-5 w-5 text-bissap" />
+                Suivi du livreur
+                <span className="rounded-full bg-plantain/20 px-2.5 py-1 text-[11px] font-semibold text-leaf">Démo</span>
+              </h2>
+              <p className="mt-2 text-sm text-ink/70">{courierText[order.status]}</p>
+              <div className="mt-4">
+                <DeliveryMap
+                  status={order.status}
+                  pickupCode={order.pickupCode}
+                  postalCode={order.address.postalCode}
+                  pickupLabel={`${order.items[0]?.shopName || 'Boutique'} — Guillotière, Lyon (démo)`}
+                  destinationLabel={`${order.address.line1}, ${order.address.postalCode} ${order.address.city}`}
+                />
+              </div>
+              <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-ink/70">
+                <li className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-leaf border-2 border-white shadow" /> Boutique</li>
+                <li className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-plantain border-2 border-leaf shadow" /> Livreur Kwata (K)</li>
+                <li className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-bissap border-2 border-white shadow" /> Votre adresse</li>
+              </ul>
+              <p className="mt-3 flex items-start gap-2 text-xs text-leaf/55">
+                <Info className="h-4 w-4 mt-0.5 flex-shrink-0" />
+                Position simulée pour la démonstration, calculée depuis le statut de la commande. Le suivi GPS réel nécessitera l’application livreur et un backend.
+              </p>
+            </div>
+
             <div className="card p-6">
               <h2 className="font-heading text-lg font-bold text-leaf">Détails de livraison</h2>
               <dl className="mt-4 space-y-3 text-sm">
