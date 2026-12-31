@@ -180,7 +180,6 @@ export function CourierPage() {
     { name: 'Sara M.', busyWith: null },
     { name: 'Yassine K.', busyWith: null },
   ]);
-  const mergedRef = useRef(false);
 
   // Persistance locale (démo)
   useEffect(() => {
@@ -195,16 +194,34 @@ export function CourierPage() {
     };
   }, []);
 
-  // Ajouter les nouvelles commandes clients passées sur cet appareil
+  // Synchroniser avec les commandes clients de cet appareil (même onglet ou autre onglet) :
+  // - nouvelle commande cliente -> elle apparaît dans « Commandes à récupérer »
+  // - commande remise en cours (reset démo) -> elle réapparaît côté livreur en validation
+  // - commande validée ailleurs -> elle passe livrée ici aussi
   useEffect(() => {
-    if (mergedRef.current) return;
-    mergedRef.current = true;
     setJobs((prev) => {
-      const missing = authOrders.filter((o) => !prev.some((j) => j.clientOrderId === o.id));
-      if (missing.length === 0) return prev;
-      return [...missing.map(orderToJob), ...prev];
+      let changed = false;
+      let next = prev.map((j) => {
+        if (!j.clientOrderId) return j;
+        const o = authOrders.find((x) => x.id === j.clientOrderId);
+        if (!o) return j;
+        if (o.status === 'delivering' && j.stage === 'delivered') {
+          changed = true;
+          return { ...j, stage: 'picked_up' as CourierStage };
+        }
+        if (o.status === 'delivered' && j.stage !== 'delivered') {
+          changed = true;
+          return { ...j, stage: 'delivered' as CourierStage };
+        }
+        return j;
+      });
+      const missing = authOrders.filter((o) => !next.some((j) => j.clientOrderId === o.id));
+      if (missing.length > 0) {
+        changed = true;
+        next = [...missing.map(orderToJob), ...next];
+      }
+      return changed ? next : prev;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authOrders]);
 
   const isMine = (j: CourierJob) =>

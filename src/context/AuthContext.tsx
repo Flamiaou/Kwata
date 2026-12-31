@@ -103,6 +103,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { saveToStorage('user', user); }, [user]);
   useEffect(() => { saveToStorage('orders', orders); }, [orders]);
 
+  // Synchronisation entre onglets du même navigateur : ex. le livreur valide
+  // le QR/code dans un onglet, le suivi client se met à jour dans l'autre.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      try {
+        if (e.key === 'kwata_orders') {
+          setOrders(e.newValue ? (JSON.parse(e.newValue) as Order[]) : []);
+        } else if (e.key === 'kwata_user') {
+          setUser(e.newValue ? (JSON.parse(e.newValue) as UserProfile) : null);
+        }
+      } catch {
+        // ignore les valeurs illisibles
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   const activateDemoClient = () => {
     setUser(DEMO_USER);
     setOrders((prev) => {

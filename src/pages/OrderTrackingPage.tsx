@@ -110,12 +110,9 @@ export function OrderTrackingPage() {
             {order.status === 'delivering' && (
               <div className="mt-8 rounded-2xl border border-plantain/40 bg-plantain/10 p-5">
                 <p className="text-sm text-leaf">
-                  <span className="font-semibold">Dernière étape verrouillée 🔒</span>{' '}
-                  Votre commande sera marquée <span className="font-semibold">« Livrée » uniquement quand le livreur validera le code à 4 chiffres</span> dans l’application livreur.
+                  <span className="font-semibold">En livraison</span> — présentez votre QR de remise (à droite) ou votre code au livreur à l’arrivée.{' '}
+                  Votre commande passera en <span className="font-semibold">« Livrée » dès qu’il l’aura validée</span>, et cette page se mettra à jour automatiquement.
                 </p>
-                <Link to="/livreur" className="btn-secondary mt-4 !py-2.5 !px-5 text-sm">
-                  Ouvrir l’application livreur pour valider le code (démo)
-                </Link>
               </div>
             )}
 
