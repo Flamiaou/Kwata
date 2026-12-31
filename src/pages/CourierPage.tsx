@@ -196,33 +196,42 @@ export function CourierPage() {
 
   // Synchroniser avec les commandes clients de cet appareil (même onglet ou autre onglet) :
   // - nouvelle commande cliente -> elle apparaît dans « Commandes à récupérer »
-  // - commande remise en cours (reset démo) -> elle réapparaît côté livreur en validation
+  // - commande remise en cours -> elle réapparaît en validation, comme si elle n'avait jamais été terminée
   // - commande validée ailleurs -> elle passe livrée ici aussi
   useEffect(() => {
-    setJobs((prev) => {
-      let changed = false;
-      let next = prev.map((j) => {
-        if (!j.clientOrderId) return j;
-        const o = authOrders.find((x) => x.id === j.clientOrderId);
-        if (!o) return j;
-        if (o.status === 'delivering' && j.stage === 'delivered') {
-          changed = true;
-          return { ...j, stage: 'picked_up' as CourierStage };
-        }
-        if (o.status === 'delivered' && j.stage !== 'delivered') {
-          changed = true;
-          return { ...j, stage: 'delivered' as CourierStage };
-        }
-        return j;
-      });
-      const missing = authOrders.filter((o) => !next.some((j) => j.clientOrderId === o.id));
-      if (missing.length > 0) {
+    let changed = false;
+    let reactivated = false;
+    let next = jobs.map((j) => {
+      if (!j.clientOrderId) return j;
+      const o = authOrders.find((x) => x.id === j.clientOrderId);
+      if (!o) return j;
+      if (o.status === 'delivering' && j.stage === 'delivered') {
         changed = true;
-        next = [...missing.map(orderToJob), ...next];
+        reactivated = true;
+        return { ...j, stage: 'picked_up' as CourierStage };
       }
-      return changed ? next : prev;
+      if (o.status === 'delivered' && j.stage !== 'delivered') {
+        changed = true;
+        return { ...j, stage: 'delivered' as CourierStage };
+      }
+      return j;
     });
-  }, [authOrders]);
+    const missing = authOrders.filter((o) => !next.some((j) => j.clientOrderId === o.id));
+    if (missing.length > 0) {
+      changed = true;
+      next = [...missing.map(orderToJob), ...next];
+    }
+    if (!changed) return;
+    if (reactivated) {
+      setLastValidated(null);
+      setEnteredCode('');
+      setCodeError(false);
+      setMessage('Commande remise en cours — la validation du QR/code est réapparue ci-dessous.');
+      window.setTimeout(() => setMessage(''), 3200);
+    }
+    setJobs(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authOrders, jobs]);
 
   const isMine = (j: CourierJob) =>
     !j.courierName || !courierSession || j.courierName === courierSession.name;
@@ -922,7 +931,7 @@ export function CourierPage() {
             <div className="mt-3 space-y-2">
               {deliveredJobs.map((j) => (
                 <div key={j.id} className="card flex items-center justify-between gap-3 p-4">
-                  <p className="flex items-center gap-2 text-sm font-medium text-leaf">
+                  <p className="flex items-center gap-2 text-sm font-medium text-leaf min-w-0">
                     <CheckCircle2 className="h-5 w-5 text-emerald-600 flex-shrink-0" />
                     <span className="truncate">{j.id} · {j.pickup} → {j.customer}</span>
                   </p>
