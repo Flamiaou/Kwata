@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 export function TermsPage() {
   return (
     <div className="bg-sand min-h-screen">
@@ -56,7 +58,7 @@ export function TermsPage() {
           <section className="card p-6">
             <h2 className="font-heading text-xl font-bold text-leaf">7. Données personnelles</h2>
             <p className="mt-3">
-              Le traitement des données personnelles est décrit dans la <a href="#/confidentialite" className="text-bissap underline">Politique de confidentialité</a>.
+              Le traitement des données personnelles est décrit dans la <Link to="/confidentialite" className="text-bissap underline">Politique de confidentialité</Link>.
             </p>
           </section>
 

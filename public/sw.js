@@ -1,11 +1,12 @@
 /* Kwata service worker - simple offline support for the app shell.
  * IMPORTANT: do not cache personal data, cart contents, or orders.
  */
-const CACHE_NAME = 'kwata-shell-v1';
+const CACHE_NAME = 'kwata-shell-v2';
 const OFFLINE_URL = 'offline.html';
 
 const PRECACHE = [
   './',
+  './404.html',
   './offline.html',
   './favicon.svg',
   './manifest.webmanifest',

@@ -24,7 +24,7 @@ Kwata est une plateforme web de démonstration qui rassemble les épiceries afri
 
 - React + TypeScript + Vite
 - Tailwind CSS
-- React Router (HashRouter, compatible GitHub Pages)
+- React Router (BrowserRouter, URLs propres — fallback `404.html` généré au build pour GitHub Pages, ex. `/Kwata/admin`)
 - Lucide React (icônes)
 - LocalStorage (panier, compte démo, commandes démo)
 
