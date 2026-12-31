@@ -2,6 +2,8 @@ import { Link, useParams } from 'react-router-dom';
 import { CheckCircle2, Package, Clock, MapPin, ArrowRight, Info } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { formatPrice, formatDate } from '../services/format';
+import { buildDeliveryQrPayload } from '../services/deliveryQr';
+import { KwataQrCode } from '../components/KwataQrCode';
 
 export function OrderConfirmationPage() {
   const { orderId } = useParams<{ orderId: string }>();
@@ -46,6 +48,19 @@ export function OrderConfirmationPage() {
                 <p className="mt-2 font-heading text-2xl font-bold text-leaf tracking-[0.2em]">{order.pickupCode}</p>
                 <p className="text-xs text-leaf/55 mt-1">À communiquer au livreur</p>
               </div>
+            </div>
+
+            <div className="mt-8 border-t border-leaf/10 pt-8">
+              <h2 className="font-heading text-xl font-bold text-leaf">Votre QR de remise</h2>
+              <p className="mt-2 text-sm text-ink/65">
+                Présentez ce QR au livreur : il le scannera pour valider la remise de votre commande {order.id}. Vous pouvez aussi lui donner le code à 4 chiffres ci-dessus.
+              </p>
+              <div className="mt-5 flex justify-center">
+                <div className="rounded-3xl border border-leaf/10 bg-white p-4 shadow-card">
+                  <KwataQrCode value={buildDeliveryQrPayload(order.id, order.pickupCode)} size={220} />
+                </div>
+              </div>
+              <p className="mt-3 text-xs text-leaf/50">QR unique pour cette commande, avec le logo Kwata au centre (démo).</p>
             </div>
           </div>
 

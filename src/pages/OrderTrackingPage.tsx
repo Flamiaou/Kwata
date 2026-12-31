@@ -3,6 +3,8 @@ import { CheckCircle2, Circle, Clock, Package, Bike, Home, ChevronRight, Info } 
 import { useAuth } from '../context/AuthContext';
 import { formatPrice, formatDate } from '../services/format';
 import { DeliveryMap } from '../components/DeliveryMap';
+import { buildDeliveryQrPayload } from '../services/deliveryQr';
+import { KwataQrCode } from '../components/KwataQrCode';
 import type { OrderStatus } from '../types';
 
 const STEPS: { status: OrderStatus; label: string; description: string; icon: typeof CheckCircle2 }[] = [
@@ -155,6 +157,19 @@ export function OrderTrackingPage() {
                 <Info className="h-4 w-4 mt-0.5 flex-shrink-0" />
                 Position simulée pour la démonstration, calculée depuis le statut de la commande. Le suivi GPS réel nécessitera l’application livreur et un backend.
               </p>
+            </div>
+
+            <div className="card p-6 text-center">
+              <h2 className="font-heading text-lg font-bold text-leaf">Votre QR de remise</h2>
+              <p className="mt-2 text-sm text-ink/65">
+                Le livreur scannera ce QR (ou saisira votre code <span className="font-semibold text-leaf">{order.pickupCode}</span>) pour marquer la commande comme livrée.
+              </p>
+              <div className="mt-4 flex justify-center">
+                <div className="rounded-3xl border border-leaf/10 bg-white p-3 shadow-card">
+                  <KwataQrCode value={buildDeliveryQrPayload(order.id, order.pickupCode)} size={190} />
+                </div>
+              </div>
+              <p className="mt-3 text-xs text-leaf/50">QR unique pour la commande {order.id} (démo).</p>
             </div>
 
             <div className="card p-6">

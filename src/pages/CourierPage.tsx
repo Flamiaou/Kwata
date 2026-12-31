@@ -12,7 +12,10 @@ import {
   Clock,
   Navigation,
   LogOut,
+  ScanLine,
+  Camera,
 } from 'lucide-react';
+import jsQR from 'jsqr';
 import { useAuth } from '../context/AuthContext';
 import { shops } from '../data/shops';
 import { formatPrice } from '../services/format';
@@ -27,6 +30,7 @@ import {
   setCourierSession as saveCourierSession,
   type CourierSession,
 } from '../services/accountAuth';
+import { buildDeliveryQrPayload, qrMatchesJob } from '../services/deliveryQr';
 import type { Order } from '../types';
 
 type CourierStage = 'offer' | 'accepted' | 'picked_up' | 'delivered';
@@ -46,6 +50,7 @@ interface CourierJob {
   stage: CourierStage;
   instructions?: string;
   phone: string;
+  courierName?: string;
 }
 
 const SEED_JOBS: CourierJob[] = [
@@ -150,12 +155,29 @@ export function CourierPage() {
   const [regPass, setRegPass] = useState('');
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerError, setScannerError] = useState('');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const scanRafRef = useRef<number>(0);
+  const [otherCouriers, setOtherCouriers] = useState<Array<{ name: string; busyWith: string | null }>>([
+    { name: 'Sara M.', busyWith: null },
+    { name: 'Yassine K.', busyWith: null },
+  ]);
   const mergedRef = useRef(false);
 
   // Persistance locale (démo)
   useEffect(() => {
     saveToStorage('courier_app_jobs', jobs);
   }, [jobs]);
+
+  // Arrêter la caméra du scanner si on quitte la page
+  useEffect(() => {
+    return () => {
+      cancelAnimationFrame(scanRafRef.current);
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
 
   // Ajouter les nouvelles commandes clients passées sur cet appareil
   useEffect(() => {
@@ -169,9 +191,13 @@ export function CourierPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authOrders]);
 
-  const activeJob = jobs.find((j) => j.stage === 'accepted' || j.stage === 'picked_up');
+  const isMine = (j: CourierJob) =>
+    !j.courierName || !courierSession || j.courierName === courierSession.name;
+  const activeJob = jobs.find(
+    (j) => (j.stage === 'accepted' || j.stage === 'picked_up') && isMine(j)
+  );
   const availableJobs = jobs.filter((j) => j.stage === 'offer');
-  const deliveredJobs = jobs.filter((j) => j.stage === 'delivered');
+  const deliveredJobs = jobs.filter((j) => j.stage === 'delivered' && isMine(j));
   const earnings = deliveredJobs.reduce((s, j) => s + j.payout, 0);
 
   const flash = (msg: string) => {
@@ -185,10 +211,28 @@ export function CourierPage() {
 
   const acceptJob = (job: CourierJob) => {
     if (!online || activeJob) return;
-    updateJob(job.id, { stage: 'accepted' });
+    updateJob(job.id, { stage: 'accepted', courierName: courierSession?.name });
     setEnteredCode('');
     setCodeError(false);
-    flash(`Course ${job.id} acceptée. Rendez-vous à la boutique pour récupérer le panier.`);
+    flash(`Commande ${job.id} récupérée par vous — elle n'apparaît plus chez les autres livreurs. Rendez-vous à la boutique.`);
+  };
+
+  const simulateOtherPickup = (otherName: string) => {
+    const job = availableJobs[0];
+    if (!job) return;
+    setJobs((prev) =>
+      prev.map((j) => (j.id === job.id ? { ...j, stage: 'accepted' as CourierStage, courierName: otherName } : j))
+    );
+    setOtherCouriers((prev) => prev.map((c) => (c.name === otherName ? { ...c, busyWith: job.id } : c)));
+    flash(`${otherName} a récupéré la commande ${job.id} — elle a disparu de vos offres.`);
+  };
+
+  const simulateOtherDelivered = (otherName: string, orderId: string) => {
+    const job = jobs.find((j) => j.id === orderId);
+    setJobs((prev) => prev.map((j) => (j.id === orderId ? { ...j, stage: 'delivered' as CourierStage } : j)));
+    if (job?.clientOrderId) updateOrderStatus(job.clientOrderId, 'delivered');
+    setOtherCouriers((prev) => prev.map((c) => (c.name === otherName ? { ...c, busyWith: null } : c)));
+    flash(`${otherName} a terminé la livraison ${orderId} (simulation).`);
   };
 
   const refuseJob = (job: CourierJob) => {
@@ -204,13 +248,21 @@ export function CourierPage() {
     flash('Commande récupérée. Le suivi client est passé en « En livraison ».');
   };
 
+  const completeDelivery = (job: CourierJob, via: 'code' | 'qr') => {
+    updateJob(job.id, { stage: 'delivered' });
+    if (job.clientOrderId) updateOrderStatus(job.clientOrderId, 'delivered');
+    setEnteredCode('');
+    setCodeError(false);
+    flash(
+      via === 'qr'
+        ? `QR validé ✅ Livraison ${job.id} terminée — ${formatPrice(job.payout)} (démo).`
+        : `Code validé ✅ Livraison ${job.id} terminée — ${formatPrice(job.payout)} (démo).`
+    );
+  };
+
   const validateCode = (job: CourierJob, candidate: string) => {
     if (candidate === job.code) {
-      updateJob(job.id, { stage: 'delivered' });
-      if (job.clientOrderId) updateOrderStatus(job.clientOrderId, 'delivered');
-      setEnteredCode('');
-      setCodeError(false);
-      flash(`Code validé ✅ Livraison ${job.id} terminée — ${formatPrice(job.payout)} (démo).`);
+      completeDelivery(job, 'code');
     } else {
       setCodeError(true);
       window.setTimeout(() => {
@@ -218,6 +270,66 @@ export function CourierPage() {
         setCodeError(false);
       }, 650);
     }
+  };
+
+  const stopScanner = () => {
+    cancelAnimationFrame(scanRafRef.current);
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setScannerOpen(false);
+  };
+
+  const handleScanPayload = (job: CourierJob, raw: string) => {
+    const expectedId = job.clientOrderId || job.id;
+    if (qrMatchesJob(raw, expectedId, job.code) || qrMatchesJob(raw, job.id, job.code)) {
+      stopScanner();
+      completeDelivery(job, 'qr');
+    } else {
+      setScannerError('Ce QR ne correspond pas à cette commande. Présentez le QR Kwata de ce client.');
+    }
+  };
+
+  const startScanner = async (job: CourierJob) => {
+    setScannerError('');
+    setScannerOpen(true);
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('no-camera');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+        audio: false,
+      });
+      streamRef.current = stream;
+      await new Promise((r) => setTimeout(r, 120));
+      const video = videoRef.current;
+      if (!video) throw new Error('no-video');
+      video.srcObject = stream;
+      await video.play().catch(() => undefined);
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('no-canvas');
+      const tick = () => {
+        if (video.readyState >= 2 && video.videoWidth > 0) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const decoded = jsQR(imageData.data, imageData.width, imageData.height);
+          if (decoded?.data) {
+            handleScanPayload(job, decoded.data);
+            return;
+          }
+        }
+        scanRafRef.current = requestAnimationFrame(tick);
+      };
+      scanRafRef.current = requestAnimationFrame(tick);
+    } catch {
+      setScannerError('Caméra indisponible sur cet appareil. Utilisez la saisie du code ou la simulation du scan ci-dessous.');
+    }
+  };
+
+  const simulateScan = (job: CourierJob) => {
+    handleScanPayload(job, buildDeliveryQrPayload(job.clientOrderId || job.id, job.code));
   };
 
   const pressDigit = (job: CourierJob, digit: string) => {
@@ -422,7 +534,7 @@ export function CourierPage() {
           </div>
           <div className="card p-4 text-center">
             <p className="font-heading text-2xl font-extrabold text-leaf">{availableJobs.length}</p>
-            <p className="mt-1 text-xs text-leaf/60">Courses dispo</p>
+            <p className="mt-1 text-xs text-leaf/60">À récupérer</p>
           </div>
         </div>
 
@@ -505,10 +617,54 @@ export function CourierPage() {
               {activeJob.stage === 'picked_up' && (
                 <div className="rounded-3xl border border-leaf/10 bg-sand p-5">
                   <h3 className="font-heading text-lg font-bold text-leaf flex items-center gap-2">
-                    <KeyRound className="h-5 w-5 text-bissap" /> Code de remise du client
+                    <ScanLine className="h-5 w-5 text-bissap" /> Valider la remise au client
                   </h3>
                   <p className="mt-1 text-sm text-ink/65">
-                    Demandez au client les **4 chiffres** affichés sur sa confirmation, puis saisissez-les ici pour valider la livraison.
+                    Scannez le **QR Kwata de la commande du client** (avec le logo au centre), ou saisissez son code à 4 chiffres ci-dessous.
+                  </p>
+
+                  <div className="mt-4 rounded-2xl border border-leaf/10 bg-white p-4">
+                    <p className="flex items-center gap-2 font-semibold text-leaf text-sm">
+                      <Camera className="h-4 w-4 text-bissap" /> Scanner le QR du client
+                    </p>
+                    {!scannerOpen ? (
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                        <button type="button" onClick={() => startScanner(activeJob)} className="btn-primary flex-1 !py-3 text-sm">
+                          Ouvrir le scanner
+                        </button>
+                        <button type="button" onClick={() => simulateScan(activeJob)} className="btn-outline flex-1 !py-3 text-sm">
+                          Simuler le scan (test démo)
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="mt-3">
+                        <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-black">
+                          <video ref={videoRef} playsInline muted className="h-full w-full object-cover" />
+                          <span className="pointer-events-none absolute left-4 top-4 h-10 w-10 border-l-4 border-t-4 border-plantain rounded-tl-xl" />
+                          <span className="pointer-events-none absolute right-4 top-4 h-10 w-10 border-r-4 border-t-4 border-plantain rounded-tr-xl" />
+                          <span className="pointer-events-none absolute bottom-4 left-4 h-10 w-10 border-b-4 border-l-4 border-plantain rounded-bl-xl" />
+                          <span className="pointer-events-none absolute bottom-4 right-4 h-10 w-10 border-b-4 border-r-4 border-plantain rounded-br-xl" />
+                        </div>
+                        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                          <button type="button" onClick={stopScanner} className="btn-outline flex-1 !py-2.5 text-sm">Arrêter le scanner</button>
+                          <button type="button" onClick={() => simulateScan(activeJob)} className="btn-secondary flex-1 !py-2.5 text-sm !bg-plantain">Simuler un scan réussi (démo)</button>
+                        </div>
+                      </div>
+                    )}
+                    {scannerError && <p className="mt-3 text-sm font-medium text-bissap">{scannerError}</p>}
+                  </div>
+
+                  <div className="my-5 flex items-center gap-3">
+                    <span className="h-px flex-1 bg-leaf/10" />
+                    <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-leaf/45">Ou saisir le code</span>
+                    <span className="h-px flex-1 bg-leaf/10" />
+                  </div>
+
+                  <h4 className="font-heading text-base font-bold text-leaf flex items-center gap-2">
+                    <KeyRound className="h-4 w-4 text-bissap" /> Code de remise du client
+                  </h4>
+                  <p className="mt-1 text-sm text-ink/65">
+                    Demandez au client les **4 chiffres** affichés sur sa confirmation, puis saisissez-les ici.
                   </p>
 
                   <div className={`mt-5 flex justify-center gap-3 ${codeError ? 'animate-shake' : ''}`} aria-live="polite">
@@ -579,10 +735,47 @@ export function CourierPage() {
         <section>
           <div className="flex items-end justify-between gap-3">
             <div>
-              <h2 className="font-heading text-2xl font-bold text-leaf">Courses disponibles</h2>
-              <p className="mt-1 text-sm text-ink/65">Près de la Guillotière, Lyon — acceptez une livraison pour démarrer.</p>
+              <h2 className="font-heading text-2xl font-bold text-leaf">Commandes à récupérer</h2>
+              <p className="mt-1 text-sm text-ink/65">Dès qu’un livreur récupère une commande, elle disparaît de la liste des autres livreurs.</p>
             </div>
-            <span className="rounded-full bg-plantain/20 px-3 py-1 text-xs font-semibold text-leaf whitespace-nowrap">{availableJobs.length} offre(s)</span>
+            <span className="rounded-full bg-plantain/20 px-3 py-1 text-xs font-semibold text-leaf whitespace-nowrap">{availableJobs.length} à récupérer</span>
+          </div>
+
+          <div className="card mt-4 p-4">
+            <p className="text-sm font-semibold text-leaf">Livreurs en ligne (démo)</p>
+            <div className="mt-3 space-y-2">
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-leaf/5 px-3 py-2 text-sm">
+                <span className="font-medium text-leaf">Vous — {courierSession.name}</span>
+                <span className="text-xs text-leaf/60">{activeJob ? `En course ${activeJob.id}` : online ? 'En ligne, libre' : 'Hors ligne'}</span>
+              </div>
+              {otherCouriers.map((other) => (
+                <div key={other.name} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sand px-3 py-2 text-sm">
+                  <span className="font-medium text-leaf">{other.name}</span>
+                  {other.busyWith ? (
+                    <span className="flex items-center gap-2">
+                      <span className="text-xs text-leaf/60">En course {other.busyWith}</span>
+                      <button
+                        type="button"
+                        onClick={() => simulateOtherDelivered(other.name, other.busyWith as string)}
+                        className="rounded-full bg-white border border-leaf/15 px-3 py-1.5 text-[11px] font-semibold text-leaf hover:border-plantain"
+                      >
+                        Simuler : il termine sa livraison
+                      </button>
+                    </span>
+                  ) : availableJobs.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => simulateOtherPickup(other.name)}
+                      className="rounded-full bg-white border border-leaf/15 px-3 py-1.5 text-[11px] font-semibold text-leaf hover:border-plantain"
+                    >
+                      Simuler : il récupère la 1ʳᵉ commande
+                    </button>
+                  ) : (
+                    <span className="text-xs text-leaf/60">En ligne, libre</span>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="mt-4 space-y-4">
@@ -635,7 +828,7 @@ export function CourierPage() {
                     onClick={() => acceptJob(job)}
                     className="btn-primary flex-[2] !py-3 disabled:!bg-leaf/15 disabled:!text-leaf/40"
                   >
-                    <CheckCircle2 className="h-5 w-5" /> Accepter la course
+                    <CheckCircle2 className="h-5 w-5" /> Récupérer cette commande
                   </button>
                 </div>
                 {activeJob && (
