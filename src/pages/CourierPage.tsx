@@ -108,6 +108,25 @@ function payoutForOrder(orderTotal: number): number {
   return Math.round((3 + orderTotal * 0.1) * 100) / 100;
 }
 
+// Commande démo d'Aminata toujours disponible en validation dans l'app livreur (test QR/code)
+const DEMO_AMINATA_JOB: CourierJob = {
+  id: 'KW-2026-001',
+  clientOrderId: 'KW-2026-001',
+  pickup: 'Maison Manioc',
+  pickupAddress: '28 avenue de la Demo, 69003 Lyon',
+  customer: 'Aminata Diallo',
+  customerAddress: '12 rue de la Madeleine, 69007 Lyon',
+  slot: '18 h – 21 h',
+  itemsCount: 5,
+  itemsSummary: 'Bobolo, plantain mûr, jus de bissap…',
+  payout: 5.19,
+  orderTotal: 21.89,
+  code: '4281',
+  stage: 'picked_up',
+  instructions: 'Laisser au gardien si absent.',
+  phone: '06 00 00 00 00',
+};
+
 function orderToJob(order: Order): CourierJob {
   const shop = shops.find((s) => s.name === order.items[0]?.shopName);
   const itemsCount = order.items.reduce((s, i) => s + i.quantity, 0);
@@ -151,7 +170,7 @@ export function CourierPage() {
       // Dédoublonner par id et réconcilier les anciens jobs sauvegardés avec la commande réelle :
       // si la commande est repassée en livraison, le job ne peut pas rester « terminé ».
       const deduped = saved.filter((j, i) => saved.findIndex((x) => x.id === j.id) === i);
-      return deduped.map((j) => {
+      const reconciled = deduped.map((j) => {
         const linkedId = j.clientOrderId || j.id;
         const o = authOrders.find((x) => x.id === linkedId);
         if (!o) return j;
@@ -160,8 +179,13 @@ export function CourierPage() {
         else if (o.status === 'delivered') stage = 'delivered';
         return { ...j, clientOrderId: o.id, stage, payout: payoutForOrder(o.total), orderTotal: o.total };
       });
+      const missingAuth = authOrders.filter((o) => !reconciled.some((j) => (j.clientOrderId || j.id) === o.id));
+      const withAuth = [...missingAuth.map(orderToJob), ...reconciled];
+      // La commande démo d'Aminata doit toujours réapparaître en validation pour tester le QR/code
+      return withAuth.some((j) => j.id === 'KW-2026-001') ? withAuth : [DEMO_AMINATA_JOB, ...withAuth];
     }
-    return [...authOrders.map(orderToJob), ...SEED_JOBS];
+    const base = [...authOrders.map(orderToJob), ...SEED_JOBS];
+    return base.some((j) => j.id === 'KW-2026-001') ? base : [DEMO_AMINATA_JOB, ...base];
   });
   const [message, setMessage] = useState('');
   const [enteredCode, setEnteredCode] = useState('');
@@ -238,6 +262,10 @@ export function CourierPage() {
     if (missing.length > 0) {
       changed = true;
       next = [...missing.map(orderToJob), ...next];
+    }
+    if (!next.some((j) => j.id === 'KW-2026-001')) {
+      changed = true;
+      next = [DEMO_AMINATA_JOB, ...next];
     }
     if (!changed) return;
     if (reactivated) {
