@@ -46,6 +46,7 @@ interface CourierJob {
   itemsCount: number;
   itemsSummary: string;
   payout: number;
+  orderTotal?: number;
   code: string;
   stage: CourierStage;
   instructions?: string;
@@ -63,7 +64,8 @@ const SEED_JOBS: CourierJob[] = [
     slot: '18 h – 21 h',
     itemsCount: 3,
     itemsSummary: 'Bobolo, feuilles de ndolé, jus de bissap…',
-    payout: 4.9,
+    payout: 5.44,
+    orderTotal: 24.4,
     code: '4281',
     stage: 'offer',
     instructions: 'Laisser au gardien si absent.',
@@ -78,7 +80,8 @@ const SEED_JOBS: CourierJob[] = [
     slot: '18 h – 21 h',
     itemsCount: 2,
     itemsSummary: 'Plantain mûr, mélange d’épices africaines…',
-    payout: 4.2,
+    payout: 4.68,
+    orderTotal: 16.78,
     code: '7350',
     stage: 'offer',
     phone: '06 00 00 00 02',
@@ -92,12 +95,18 @@ const SEED_JOBS: CourierJob[] = [
     slot: '18 h – 21 h',
     itemsCount: 4,
     itemsSummary: 'Miondo, jus de gingembre…',
-    payout: 5.4,
+    payout: 6.12,
+    orderTotal: 31.2,
     code: '1904',
     stage: 'offer',
     phone: '06 00 00 00 03',
   },
 ];
+
+// Gain livreur selon la commande : 3,00 € de base + 10 % du montant total (démo)
+function payoutForOrder(orderTotal: number): number {
+  return Math.round((3 + orderTotal * 0.1) * 100) / 100;
+}
 
 function orderToJob(order: Order): CourierJob {
   const shop = shops.find((s) => s.name === order.items[0]?.shopName);
@@ -112,7 +121,8 @@ function orderToJob(order: Order): CourierJob {
     slot: order.slot.time,
     itemsCount,
     itemsSummary: order.items.slice(0, 2).map((i) => i.name).join(', ') + (order.items.length > 2 ? '…' : ''),
-    payout: Math.round((4.5 + itemsCount * 0.3) * 100) / 100,
+    payout: payoutForOrder(order.total),
+    orderTotal: order.total,
     code: order.pickupCode,
     stage: order.status === 'delivering' ? 'picked_up' : order.status === 'delivered' ? 'delivered' : 'offer',
     instructions: order.instructions,
@@ -143,6 +153,12 @@ export function CourierPage() {
   const [message, setMessage] = useState('');
   const [enteredCode, setEnteredCode] = useState('');
   const [codeError, setCodeError] = useState(false);
+  const [lastValidated, setLastValidated] = useState<{
+    id: string;
+    payout: number;
+    orderTotal?: number;
+    via: 'code' | 'qr';
+  } | null>(null);
   const [courierSession, setCourierSession] = useState<CourierSession | null>(() => getCourierSession());
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [loginId, setLoginId] = useState('');
@@ -253,10 +269,11 @@ export function CourierPage() {
     if (job.clientOrderId) updateOrderStatus(job.clientOrderId, 'delivered');
     setEnteredCode('');
     setCodeError(false);
+    setLastValidated({ id: job.id, payout: job.payout, orderTotal: job.orderTotal, via });
     flash(
       via === 'qr'
-        ? `QR validé ✅ Livraison ${job.id} terminée — ${formatPrice(job.payout)} (démo).`
-        : `Code validé ✅ Livraison ${job.id} terminée — ${formatPrice(job.payout)} (démo).`
+        ? `QR validé ✅ Livraison ${job.id} terminée — gain ${formatPrice(job.payout)} (démo).`
+        : `Code validé ✅ Livraison ${job.id} terminée — gain ${formatPrice(job.payout)} (démo).`
     );
   };
 
@@ -522,6 +539,34 @@ export function CourierPage() {
           <div className="rounded-2xl bg-emerald-50 border border-emerald-100 p-4 text-sm font-medium text-emerald-800">{message}</div>
         )}
 
+        {lastValidated && (
+          <div className="rounded-3xl border-2 border-emerald-200 bg-emerald-50 p-5 flex items-start justify-between gap-4 animate-fade-up">
+            <div className="flex items-start gap-3">
+              <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
+                <CheckCircle2 className="h-6 w-6" />
+              </span>
+              <div>
+                <p className="font-heading text-lg font-bold text-emerald-900">Commande validée ✅</p>
+                <p className="mt-1 text-sm text-emerald-800">
+                  Livraison {lastValidated.id} validée par {lastValidated.via === 'qr' ? 'scan QR' : 'code'} —{' '}
+                  <span className="font-bold">Gain livreur : {formatPrice(lastValidated.payout)}</span>
+                  {lastValidated.orderTotal !== undefined && (
+                    <span className="text-emerald-700"> (calculé sur la commande de {formatPrice(lastValidated.orderTotal)} : 3,00 € + 10 %)</span>
+                  )}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLastValidated(null)}
+              className="flex-shrink-0 rounded-full p-1.5 text-emerald-700 transition-colors hover:bg-emerald-100"
+              aria-label="Fermer le message de validation"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        )}
+
         {/* Stats du jour */}
         <div className="grid grid-cols-3 gap-3">
           <div className="card p-4 text-center">
@@ -635,6 +680,13 @@ export function CourierPage() {
                         <button type="button" onClick={() => simulateScan(activeJob)} className="btn-outline flex-1 !py-3 text-sm">
                           Simuler le scan (test démo)
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => handleScanPayload(activeJob, buildDeliveryQrPayload(activeJob.clientOrderId || activeJob.id, '0000'))}
+                          className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border-2 border-bissap/25 px-4 py-3 text-sm font-semibold text-bissap transition-colors hover:bg-bissap/5"
+                        >
+                          Tester un faux QR (démo)
+                        </button>
                       </div>
                     ) : (
                       <div className="mt-3">
@@ -648,6 +700,13 @@ export function CourierPage() {
                         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                           <button type="button" onClick={stopScanner} className="btn-outline flex-1 !py-2.5 text-sm">Arrêter le scanner</button>
                           <button type="button" onClick={() => simulateScan(activeJob)} className="btn-secondary flex-1 !py-2.5 text-sm !bg-plantain">Simuler un scan réussi (démo)</button>
+                          <button
+                            type="button"
+                            onClick={() => handleScanPayload(activeJob, buildDeliveryQrPayload(activeJob.clientOrderId || activeJob.id, '0000'))}
+                            className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border-2 border-bissap/25 px-4 py-2.5 text-sm font-semibold text-bissap transition-colors hover:bg-bissap/5"
+                          >
+                            Tester un faux QR
+                          </button>
                         </div>
                       </div>
                     )}

@@ -1,5 +1,5 @@
-import { Link, useParams } from 'react-router-dom';
-import { CheckCircle2, Circle, Clock, Package, Bike, Home, ChevronRight, Info } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { CheckCircle2, Circle, Clock, Package, Bike, Home, ChevronRight, Info, RotateCcw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { formatPrice, formatDate } from '../services/format';
 import { DeliveryMap } from '../components/DeliveryMap';
@@ -21,7 +21,8 @@ function statusIndex(status: OrderStatus) {
 
 export function OrderTrackingPage() {
   const { orderId } = useParams<{ orderId: string }>();
-  const { getOrderById, updateOrderStatus } = useAuth();
+  const navigate = useNavigate();
+  const { getOrderById, updateOrderStatus, resetDemoOrder } = useAuth();
   const order = getOrderById(orderId || '');
 
   if (!order) {
@@ -122,6 +123,16 @@ export function OrderTrackingPage() {
               <div className="mt-8 rounded-2xl bg-emerald-50 border border-emerald-100 p-5">
                 <p className="font-semibold text-emerald-800">Commande livrée (code validé par le livreur) — démonstration</p>
                 <p className="mt-1 text-sm text-emerald-700">Merci d'avoir utilisé Kwata. Dans la version réelle, vous pourrez noter la livraison et recommander en un clic.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetDemoOrder();
+                    navigate('/compte/commandes/KW-2026-001');
+                  }}
+                  className="btn-outline mt-4 !py-2.5 !px-5 text-sm"
+                >
+                  <RotateCcw className="h-4 w-4" /> Remettre la commande démo en cours (tester la validation livreur)
+                </button>
               </div>
             )}
 

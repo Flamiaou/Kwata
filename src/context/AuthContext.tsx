@@ -17,6 +17,7 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<{ ok: boolean; message?: string }>;
   register: (data: { firstName: string; lastName: string; email: string; phone: string; password: string }) => Promise<{ ok: boolean; message?: string }>;
+  resetDemoOrder: () => void;
   loginDemo: () => void;
   logout: () => void;
   updateProfile: (patch: Partial<UserProfile>) => void;
@@ -78,8 +79,8 @@ function seedDemoOrders(): Order[] {
   return [
     {
       id: 'KW-2026-001',
-      createdAt: new Date(Date.now() - 1000 * 60 * 60 * 26).toISOString(),
-      status: 'delivered',
+      createdAt: new Date(Date.now() - 1000 * 60 * 20).toISOString(),
+      status: 'delivering',
       items,
       subtotal,
       deliveryFee: DELIVERY_FEE,
@@ -170,6 +171,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     activateDemoClient();
   };
 
+  // Remet la commande démo d'Aminata en cours (en livraison) pour retester la validation livreur (code/QR).
+  const resetDemoOrder = () => {
+    const seeded = seedDemoOrders();
+    setOrders(seeded);
+    saveToStorage('orders', seeded);
+    removeFromStorage('courier_app_jobs');
+  };
+
   const logout = () => {
     setUser(null);
     removeFromStorage('user');
@@ -255,6 +264,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       register,
       loginDemo,
+      resetDemoOrder,
       logout,
       updateProfile,
       addAddress,
