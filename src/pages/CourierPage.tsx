@@ -1,36 +1,58 @@
-import { useState } from 'react';
-import { Bike, MapPin, Package, CheckCircle2, Clock, Navigation, KeyRound, Phone } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Bike,
+  MapPin,
+  Package,
+  CheckCircle2,
+  X,
+  Phone,
+  KeyRound,
+  Store,
+  Clock,
+  Navigation,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { shops } from '../data/shops';
 import { formatPrice } from '../services/format';
 import { loadFromStorage, saveToStorage } from '../services/storage';
+import { DeliveryMap } from '../components/DeliveryMap';
+import { Logo } from '../components/Logo';
+import type { Order } from '../types';
 
-type DeliveryStatus = 'to_pickup' | 'picked_up' | 'delivered';
+type CourierStage = 'offer' | 'accepted' | 'picked_up' | 'delivered';
 
-interface CourierDelivery {
+interface CourierJob {
   id: string;
+  clientOrderId?: string;
   pickup: string;
   pickupAddress: string;
   customer: string;
-  address: string;
+  customerAddress: string;
   slot: string;
   itemsCount: number;
-  total: number;
+  itemsSummary: string;
+  payout: number;
   code: string;
-  status: DeliveryStatus;
+  stage: CourierStage;
+  instructions?: string;
   phone: string;
 }
 
-const seedDeliveries: CourierDelivery[] = [
+const SEED_JOBS: CourierJob[] = [
   {
     id: 'KW-2026-101',
     pickup: 'Saveurs du Quartier',
     pickupAddress: '12 rue de la Demo, 69007 Lyon',
     customer: 'A. Diallo',
-    address: '12 rue de la Madeleine, 69007 Lyon',
+    customerAddress: '12 rue de la Madeleine, 69007 Lyon',
     slot: '18 h – 21 h',
     itemsCount: 3,
-    total: 24.4,
+    itemsSummary: 'Bobolo, feuilles de ndolé, jus de bissap…',
+    payout: 4.9,
     code: '4281',
-    status: 'to_pickup',
+    stage: 'offer',
+    instructions: 'Laisser au gardien si absent.',
     phone: '06 00 00 00 01',
   },
   {
@@ -38,156 +60,440 @@ const seedDeliveries: CourierDelivery[] = [
     pickup: 'Soleil d’Afrique',
     pickupAddress: '44 cours de la Demo, 69007 Lyon',
     customer: 'M. Traoré',
-    address: '8 avenue Jean Jaurès, 69007 Lyon',
+    customerAddress: '8 avenue Jean Jaurès, 69007 Lyon',
     slot: '18 h – 21 h',
     itemsCount: 2,
-    total: 16.78,
+    itemsSummary: 'Plantain mûr, mélange d’épices africaines…',
+    payout: 4.2,
     code: '7350',
-    status: 'to_pickup',
+    stage: 'offer',
     phone: '06 00 00 00 02',
   },
   {
-    id: 'KW-2026-099',
+    id: 'KW-2026-103',
     pickup: 'Maison Manioc',
     pickupAddress: '28 avenue de la Demo, 69003 Lyon',
     customer: 'S. Kouamé',
-    address: '3 rue Garibaldi, 69003 Lyon',
+    customerAddress: '3 rue Garibaldi, 69003 Lyon',
     slot: '18 h – 21 h',
     itemsCount: 4,
-    total: 31.2,
+    itemsSummary: 'Miondo, jus de gingembre…',
+    payout: 5.4,
     code: '1904',
-    status: 'picked_up',
+    stage: 'offer',
     phone: '06 00 00 00 03',
   },
 ];
 
+function orderToJob(order: Order): CourierJob {
+  const shop = shops.find((s) => s.name === order.items[0]?.shopName);
+  const itemsCount = order.items.reduce((s, i) => s + i.quantity, 0);
+  return {
+    id: order.id,
+    clientOrderId: order.id,
+    pickup: order.items[0]?.shopName || 'Boutique partenaire',
+    pickupAddress: shop ? `${shop.quartier} — Lyon (démo)` : 'Guillotière, Lyon (démo)',
+    customer: `${order.customer.firstName} ${order.customer.lastName}`.trim() || 'Client',
+    customerAddress: `${order.address.line1}, ${order.address.postalCode} ${order.address.city}`,
+    slot: order.slot.time,
+    itemsCount,
+    itemsSummary: order.items.slice(0, 2).map((i) => i.name).join(', ') + (order.items.length > 2 ? '…' : ''),
+    payout: Math.round((4.5 + itemsCount * 0.3) * 100) / 100,
+    code: order.pickupCode,
+    stage: order.status === 'delivering' ? 'picked_up' : order.status === 'delivered' ? 'delivered' : 'offer',
+    instructions: order.instructions,
+    phone: order.customer.phone || '06 00 00 00 00',
+  };
+}
+
+function distanceFor(job: CourierJob): string {
+  let sum = 0;
+  for (const ch of job.id) sum += ch.charCodeAt(0);
+  const km = 0.8 + (sum % 260) / 100;
+  return `${km.toFixed(1).replace('.', ',')} km`;
+}
+
+function postalFromAddress(address: string): string {
+  const m = address.match(/\b69\d{3}\b/);
+  return m ? m[0] : '69007';
+}
+
 export function CourierPage() {
-  const [deliveries, setDeliveries] = useState<CourierDelivery[]>(() => loadFromStorage('courier_deliveries', seedDeliveries));
-  const [filter, setFilter] = useState<'all' | DeliveryStatus>('all');
+  const { orders: authOrders, updateOrderStatus } = useAuth();
+  const [online, setOnline] = useState(true);
+  const [jobs, setJobs] = useState<CourierJob[]>(() => {
+    const saved = loadFromStorage<CourierJob[]>('courier_app_jobs', []);
+    if (saved.length > 0) return saved;
+    return [...authOrders.map(orderToJob), ...SEED_JOBS];
+  });
+  const [message, setMessage] = useState('');
+  const [enteredCode, setEnteredCode] = useState('');
+  const [codeError, setCodeError] = useState(false);
+  const mergedRef = useRef(false);
 
-  const persist = (next: CourierDelivery[]) => { setDeliveries(next); saveToStorage('courier_deliveries', next); };
+  // Persistance locale (démo)
+  useEffect(() => {
+    saveToStorage('courier_app_jobs', jobs);
+  }, [jobs]);
 
-  const updateStatus = (id: string, status: DeliveryStatus) => {
-    persist(deliveries.map((d) => (d.id === id ? { ...d, status } : d)));
+  // Ajouter les nouvelles commandes clients passées sur cet appareil
+  useEffect(() => {
+    if (mergedRef.current) return;
+    mergedRef.current = true;
+    setJobs((prev) => {
+      const missing = authOrders.filter((o) => !prev.some((j) => j.clientOrderId === o.id));
+      if (missing.length === 0) return prev;
+      return [...missing.map(orderToJob), ...prev];
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authOrders]);
+
+  const activeJob = jobs.find((j) => j.stage === 'accepted' || j.stage === 'picked_up');
+  const availableJobs = jobs.filter((j) => j.stage === 'offer');
+  const deliveredJobs = jobs.filter((j) => j.stage === 'delivered');
+  const earnings = deliveredJobs.reduce((s, j) => s + j.payout, 0);
+
+  const flash = (msg: string) => {
+    setMessage(msg);
+    window.setTimeout(() => setMessage(''), 3200);
   };
 
-  const visible = deliveries.filter((d) => filter === 'all' || d.status === filter);
-  const toPickup = deliveries.filter((d) => d.status === 'to_pickup').length;
-  const inProgress = deliveries.filter((d) => d.status === 'picked_up').length;
-  const done = deliveries.filter((d) => d.status === 'delivered').length;
-
-  const statusBadge = (s: DeliveryStatus) => {
-    if (s === 'to_pickup') return <span className="rounded-full bg-plantain/20 text-leaf px-2.5 py-1 text-[11px] font-semibold">À récupérer</span>;
-    if (s === 'picked_up') return <span className="rounded-full bg-blue-100 text-blue-800 px-2.5 py-1 text-[11px] font-semibold">En cours</span>;
-    return <span className="rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-1 text-[11px] font-semibold">Livrée</span>;
+  const updateJob = (id: string, patch: Partial<CourierJob>) => {
+    setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, ...patch } : j)));
   };
+
+  const acceptJob = (job: CourierJob) => {
+    if (!online || activeJob) return;
+    updateJob(job.id, { stage: 'accepted' });
+    setEnteredCode('');
+    setCodeError(false);
+    flash(`Course ${job.id} acceptée. Rendez-vous à la boutique pour récupérer le panier.`);
+  };
+
+  const refuseJob = (job: CourierJob) => {
+    setJobs((prev) => prev.filter((j) => j.id !== job.id));
+    flash(`Course ${job.id} refusée — elle sera reproposée aux autres livreurs.`);
+  };
+
+  const confirmPickup = (job: CourierJob) => {
+    updateJob(job.id, { stage: 'picked_up' });
+    if (job.clientOrderId) updateOrderStatus(job.clientOrderId, 'delivering');
+    setEnteredCode('');
+    setCodeError(false);
+    flash('Commande récupérée. Le suivi client est passé en « En livraison ».');
+  };
+
+  const validateCode = (job: CourierJob, candidate: string) => {
+    if (candidate === job.code) {
+      updateJob(job.id, { stage: 'delivered' });
+      if (job.clientOrderId) updateOrderStatus(job.clientOrderId, 'delivered');
+      setEnteredCode('');
+      setCodeError(false);
+      flash(`Code validé ✅ Livraison ${job.id} terminée — ${formatPrice(job.payout)} (démo).`);
+    } else {
+      setCodeError(true);
+      window.setTimeout(() => {
+        setEnteredCode('');
+        setCodeError(false);
+      }, 650);
+    }
+  };
+
+  const pressDigit = (job: CourierJob, digit: string) => {
+    if (enteredCode.length >= 4) return;
+    const next = enteredCode + digit;
+    setEnteredCode(next);
+    setCodeError(false);
+    if (next.length === 4) validateCode(job, next);
+  };
+
+  const stepIndex = activeJob ? (activeJob.stage === 'picked_up' ? 1 : 0) : -1;
 
   return (
     <div className="bg-sand min-h-screen">
-      <div className="bg-leaf text-white weave-pattern-dark">
-        <div className="container-page py-10">
-          <p className="text-sm font-semibold uppercase tracking-[0.18em] text-plantain">Espace livreur (démo)</p>
-          <h1 className="mt-3 font-heading text-3xl sm:text-4xl font-extrabold">Tournée du jour</h1>
-          <p className="mt-2 text-white/75 max-w-2xl">Visualisez vos récupérations, suivez vos livraisons et validez chaque remise avec le code client.</p>
+      {/* App header */}
+      <div className="bg-leaf text-white weave-pattern-dark sticky top-0 z-40">
+        <div className="mx-auto max-w-3xl px-4 sm:px-6">
+          <div className="flex h-16 items-center justify-between gap-3">
+            <Link to="/" className="flex items-center gap-3" aria-label="Kwata - Accueil">
+              <Logo variant="light" />
+              <span className="hidden sm:inline-flex rounded-full bg-plantain px-3 py-1 text-xs font-bold text-leaf">Application livreur</span>
+            </Link>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={online}
+              onClick={() => setOnline((v) => !v)}
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition-colors ${online ? 'bg-emerald-500 text-white' : 'bg-white/15 text-white/80'}`}
+            >
+              <span className={`h-2.5 w-2.5 rounded-full ${online ? 'bg-white' : 'bg-white/40'}`} />
+              {online ? 'En ligne' : 'Hors ligne'}
+            </button>
+          </div>
         </div>
       </div>
 
-      <div className="container-page py-8">
-        {/* Stats */}
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div className="card p-5">
-            <p className="text-sm text-ink/60 flex items-center gap-2"><Package className="h-4 w-4 text-bissap" /> À récupérer</p>
-            <p className="mt-2 font-heading text-3xl font-bold text-leaf">{toPickup}</p>
+      <div className="mx-auto max-w-3xl px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+        {message && (
+          <div className="rounded-2xl bg-emerald-50 border border-emerald-100 p-4 text-sm font-medium text-emerald-800">{message}</div>
+        )}
+
+        {/* Stats du jour */}
+        <div className="grid grid-cols-3 gap-3">
+          <div className="card p-4 text-center">
+            <p className="font-heading text-2xl font-extrabold text-leaf">{deliveredJobs.length}</p>
+            <p className="mt-1 text-xs text-leaf/60">Livrées aujourd’hui</p>
           </div>
-          <div className="card p-5">
-            <p className="text-sm text-ink/60 flex items-center gap-2"><Bike className="h-4 w-4 text-bissap" /> En cours</p>
-            <p className="mt-2 font-heading text-3xl font-bold text-leaf">{inProgress}</p>
+          <div className="card p-4 text-center">
+            <p className="font-heading text-2xl font-extrabold text-leaf">{formatPrice(earnings)}</p>
+            <p className="mt-1 text-xs text-leaf/60">Gains démo</p>
           </div>
-          <div className="card p-5">
-            <p className="text-sm text-ink/60 flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-600" /> Livrées</p>
-            <p className="mt-2 font-heading text-3xl font-bold text-emerald-700">{done}</p>
+          <div className="card p-4 text-center">
+            <p className="font-heading text-2xl font-extrabold text-leaf">{availableJobs.length}</p>
+            <p className="mt-1 text-xs text-leaf/60">Courses dispo</p>
           </div>
         </div>
 
-        {/* Filters */}
-        <div className="mt-8 flex flex-wrap gap-2">
-          {[
-            { id: 'all', label: 'Toutes' },
-            { id: 'to_pickup', label: 'À récupérer' },
-            { id: 'picked_up', label: 'En cours' },
-            { id: 'delivered', label: 'Livrées' },
-          ].map((f) => (
-            <button
-              key={f.id}
-              onClick={() => setFilter(f.id as any)}
-              className={`rounded-full px-4 py-2 text-sm font-semibold border transition-colors ${filter === f.id ? 'bg-leaf text-white border-leaf' : 'bg-white text-leaf/75 border-leaf/10 hover:border-leaf/30'}`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+        {!online && (
+          <div className="rounded-2xl border border-leaf/10 bg-white p-5 text-center">
+            <Bike className="mx-auto h-8 w-8 text-leaf/30" />
+            <p className="mt-2 font-semibold text-leaf">Vous êtes hors ligne</p>
+            <p className="mt-1 text-sm text-ink/65">Aucune nouvelle course ne vous sera proposée. Repassez en ligne pour accepter une livraison.</p>
+          </div>
+        )}
 
-        <div className="mt-6 space-y-4">
-          {visible.map((d, index) => (
-            <div key={d.id} className="card p-5 sm:p-6">
-              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-5">
-                <div className="flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-leaf text-white text-xs font-bold">{index + 1}</span>
-                    <p className="font-heading text-lg font-bold text-leaf">{d.id}</p>
-                    {statusBadge(d.status)}
-                    <span className="text-xs text-leaf/50 inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" /> {d.slot}</span>
+        {/* Course en cours */}
+        {activeJob && (
+          <section className="card overflow-hidden border-2 !border-plantain/60">
+            <div className="bg-plantain/15 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-heading text-lg font-bold text-leaf flex items-center gap-2">
+                <Bike className="h-5 w-5 text-bissap" /> Course en cours — {activeJob.id}
+              </h2>
+              <span className="rounded-full bg-leaf px-3 py-1 text-xs font-bold text-plantain">{formatPrice(activeJob.payout)} · démo</span>
+            </div>
+
+            {/* Étapes */}
+            <div className="px-5 pt-5">
+              <div className="flex items-center gap-2">
+                {['Acceptée', 'Récupérée', 'Code & livrée'].map((label, i) => (
+                  <div key={label} className="flex flex-1 items-center gap-2 last:flex-none">
+                    <span className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold ${i <= stepIndex ? 'bg-leaf text-plantain' : 'bg-leaf/10 text-leaf/40'}`}>
+                      {i < stepIndex ? <CheckCircle2 className="h-4 w-4" /> : i + 1}
+                    </span>
+                    <span className={`text-xs font-semibold sm:text-sm ${i <= stepIndex ? 'text-leaf' : 'text-leaf/45'}`}>{label}</span>
+                    {i < 2 && <span className={`h-0.5 flex-1 ${i < stepIndex ? 'bg-leaf' : 'bg-leaf/15'}`} />}
                   </div>
-
-                  <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                    <div className="rounded-2xl bg-sand p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-leaf/50">Récupération</p>
-                      <p className="mt-1 font-semibold text-leaf">{d.pickup}</p>
-                      <p className="mt-1 text-sm text-ink/70 flex items-start gap-1.5"><MapPin className="h-4 w-4 text-bissap flex-shrink-0 mt-0.5" />{d.pickupAddress}</p>
-                    </div>
-                    <div className="rounded-2xl bg-sand p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-leaf/50">Livraison</p>
-                      <p className="mt-1 font-semibold text-leaf">{d.customer}</p>
-                      <p className="mt-1 text-sm text-ink/70 flex items-start gap-1.5"><Navigation className="h-4 w-4 text-bissap flex-shrink-0 mt-0.5" />{d.address}</p>
-                      <p className="mt-1 text-xs text-leaf/55 flex items-center gap-1.5"><Phone className="h-3.5 w-3.5" /> {d.phone} (démo)</p>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm text-ink/70">
-                    <span>{d.itemsCount} article(s)</span>
-                    <span>Total : <span className="font-semibold text-leaf">{formatPrice(d.total)}</span></span>
-                    <span className="inline-flex items-center gap-1.5"><KeyRound className="h-4 w-4 text-bissap" /> Code de remise : <span className="font-heading font-bold text-leaf tracking-widest">{d.code}</span></span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-2 lg:w-56 flex-shrink-0">
-                  {d.status === 'to_pickup' && (
-                    <button onClick={() => updateStatus(d.id, 'picked_up')} className="btn-primary !py-2.5 !px-4 text-sm w-full">
-                      <Package className="h-4 w-4" /> Commande récupérée
-                    </button>
-                  )}
-                  {d.status === 'picked_up' && (
-                    <button onClick={() => updateStatus(d.id, 'delivered')} className="btn-secondary !py-2.5 !px-4 text-sm w-full">
-                      <CheckCircle2 className="h-4 w-4" /> Livraison effectuée
-                    </button>
-                  )}
-                  {d.status === 'delivered' && (
-                    <div className="rounded-2xl bg-emerald-50 border border-emerald-100 p-3 text-sm text-emerald-800 text-center font-medium">
-                      Livraison terminée
-                    </div>
-                  )}
-                </div>
+                ))}
               </div>
             </div>
-          ))}
 
-          {visible.length === 0 && (
-            <div className="card p-10 text-center text-ink/60">Aucune livraison dans cette catégorie.</div>
-          )}
-        </div>
+            <div className="p-5 space-y-5">
+              <DeliveryMap
+                status={activeJob.stage === 'picked_up' ? 'delivering' : 'ready'}
+                pickupCode={activeJob.code}
+                postalCode={postalFromAddress(activeJob.customerAddress)}
+                pickupLabel={`${activeJob.pickup} — récupération (démo)`}
+                destinationLabel={activeJob.customerAddress}
+              />
 
-        <p className="mt-8 text-xs text-leaf/50">
-          Espace livreur de démonstration. Données fictives, aucune géolocalisation réelle.
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl bg-sand p-4">
+                  <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-leaf/55"><Store className="h-4 w-4 text-bissap" /> Récupération</p>
+                  <p className="mt-2 font-semibold text-leaf">{activeJob.pickup}</p>
+                  <p className="text-sm text-ink/70">{activeJob.pickupAddress}</p>
+                </div>
+                <div className="rounded-2xl bg-sand p-4">
+                  <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-leaf/55"><MapPin className="h-4 w-4 text-bissap" /> Livraison</p>
+                  <p className="mt-2 font-semibold text-leaf">{activeJob.customer}</p>
+                  <p className="text-sm text-ink/70">{activeJob.customerAddress}</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-ink/75">
+                <span className="inline-flex items-center gap-1.5"><Package className="h-4 w-4 text-bissap" /> {activeJob.itemsCount} article(s) : {activeJob.itemsSummary}</span>
+                <span className="inline-flex items-center gap-1.5"><Clock className="h-4 w-4 text-bissap" /> {activeJob.slot}</span>
+                {activeJob.instructions && <span>« {activeJob.instructions} »</span>}
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3">
+                <a href={`tel:${activeJob.phone.replace(/\s/g, '')}`} className="btn-outline flex-1 !py-3">
+                  <Phone className="h-4 w-4" /> Appeler le client (démo)
+                </a>
+                <span className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-leaf/5 px-4 py-3 text-sm font-medium text-leaf">
+                  <Navigation className="h-4 w-4 text-bissap" /> {distanceFor(activeJob)} · Guillotière
+                </span>
+              </div>
+
+              {activeJob.stage === 'accepted' && (
+                <button type="button" onClick={() => confirmPickup(activeJob)} className="btn-primary w-full !py-4 text-base">
+                  <Package className="h-5 w-5" /> Commande récupérée à la boutique
+                </button>
+              )}
+
+              {activeJob.stage === 'picked_up' && (
+                <div className="rounded-3xl border border-leaf/10 bg-sand p-5">
+                  <h3 className="font-heading text-lg font-bold text-leaf flex items-center gap-2">
+                    <KeyRound className="h-5 w-5 text-bissap" /> Code de remise du client
+                  </h3>
+                  <p className="mt-1 text-sm text-ink/65">
+                    Demandez au client les **4 chiffres** affichés sur sa confirmation, puis saisissez-les ici pour valider la livraison.
+                  </p>
+
+                  <div className={`mt-5 flex justify-center gap-3 ${codeError ? 'animate-shake' : ''}`} aria-live="polite">
+                    {[0, 1, 2, 3].map((i) => (
+                      <span
+                        key={i}
+                        className={`flex h-14 w-14 items-center justify-center rounded-2xl border-2 font-heading text-2xl font-extrabold transition-colors ${
+                          codeError
+                            ? 'border-bissap bg-bissap/10 text-bissap'
+                            : i < enteredCode.length
+                              ? 'border-leaf bg-leaf text-plantain'
+                              : 'border-leaf/20 bg-white text-leaf/30'
+                        }`}
+                      >
+                        {enteredCode[i] || '•'}
+                      </span>
+                    ))}
+                  </div>
+                  {codeError && (
+                    <p className="mt-3 text-center text-sm font-medium text-bissap">Code incorrect — vérifiez les chiffres avec le client.</p>
+                  )}
+
+                  <div className="mx-auto mt-5 grid max-w-xs grid-cols-3 gap-2">
+                    {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => pressDigit(activeJob, d)}
+                        className="h-14 rounded-2xl border border-leaf/10 bg-white font-heading text-xl font-bold text-leaf shadow-sm transition-all hover:border-plantain hover:bg-plantain/10 active:scale-95"
+                      >
+                        {d}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => { setEnteredCode(''); setCodeError(false); }}
+                      className="h-14 rounded-2xl text-sm font-semibold text-leaf/50 transition-colors hover:text-leaf"
+                    >
+                      Effacer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => pressDigit(activeJob, '0')}
+                      className="h-14 rounded-2xl border border-leaf/10 bg-white font-heading text-xl font-bold text-leaf shadow-sm transition-all hover:border-plantain hover:bg-plantain/10 active:scale-95"
+                    >
+                      0
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Supprimer un chiffre"
+                      onClick={() => { setEnteredCode((c) => c.slice(0, -1)); setCodeError(false); }}
+                      className="h-14 rounded-2xl border border-leaf/10 bg-white text-xl font-bold text-leaf shadow-sm transition-all hover:border-plantain hover:bg-plantain/10 active:scale-95"
+                    >
+                      ⌫
+                    </button>
+                  </div>
+
+                  <p className="mt-4 text-center text-xs text-leaf/45">
+                    Astuce démo : ce client vous donnera le code <span className="font-bold text-leaf/70">{activeJob.code}</span>.
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Courses disponibles */}
+        <section>
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <h2 className="font-heading text-2xl font-bold text-leaf">Courses disponibles</h2>
+              <p className="mt-1 text-sm text-ink/65">Près de la Guillotière, Lyon — acceptez une livraison pour démarrer.</p>
+            </div>
+            <span className="rounded-full bg-plantain/20 px-3 py-1 text-xs font-semibold text-leaf whitespace-nowrap">{availableJobs.length} offre(s)</span>
+          </div>
+
+          <div className="mt-4 space-y-4">
+            {availableJobs.length === 0 && (
+              <div className="card p-8 text-center">
+                <Bike className="mx-auto h-9 w-9 text-leaf/25" />
+                <p className="mt-3 font-semibold text-leaf">Aucune course disponible pour le moment</p>
+                <p className="mt-1 text-sm text-ink/60">Restez en ligne : une nouvelle commande apparaîtra ici dès qu’une boutique la proposera.</p>
+              </div>
+            )}
+
+            {availableJobs.map((job) => (
+              <article key={job.id} className="card p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-heading text-lg font-bold text-leaf">{job.id}</p>
+                    <p className="text-xs text-leaf/55 flex items-center gap-1.5 mt-0.5">
+                      <Clock className="h-3.5 w-3.5" /> Créneau {job.slot} · {distanceFor(job)} · {job.itemsCount} article(s)
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-plantain px-3 py-1.5 text-sm font-bold text-leaf whitespace-nowrap">{formatPrice(job.payout)}</span>
+                </div>
+
+                <div className="mt-4 space-y-2 text-sm">
+                  <p className="flex items-start gap-2">
+                    <Store className="mt-0.5 h-4 w-4 flex-shrink-0 text-leaf" />
+                    <span><span className="font-medium text-leaf">Récupération :</span> {job.pickup} — {job.pickupAddress}</span>
+                  </p>
+                  <p className="flex items-start gap-2">
+                    <MapPin className="mt-0.5 h-4 w-4 flex-shrink-0 text-bissap" />
+                    <span><span className="font-medium text-leaf">Livraison :</span> {job.customerAddress}</span>
+                  </p>
+                  <p className="flex items-start gap-2 text-ink/65">
+                    <Package className="mt-0.5 h-4 w-4 flex-shrink-0 text-leaf/50" />
+                    <span>{job.itemsSummary}</span>
+                  </p>
+                </div>
+
+                <div className="mt-5 flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => refuseJob(job)}
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border-2 border-leaf/15 px-4 py-3 font-semibold text-leaf/60 transition-colors hover:border-bissap/40 hover:text-bissap"
+                  >
+                    <X className="h-4 w-4" /> Refuser
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!online || !!activeJob}
+                    onClick={() => acceptJob(job)}
+                    className="btn-primary flex-[2] !py-3 disabled:!bg-leaf/15 disabled:!text-leaf/40"
+                  >
+                    <CheckCircle2 className="h-5 w-5" /> Accepter la course
+                  </button>
+                </div>
+                {activeJob && (
+                  <p className="mt-2 text-xs text-leaf/50">Terminez la course en cours avant d’en accepter une nouvelle.</p>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {/* Terminées */}
+        {deliveredJobs.length > 0 && (
+          <section>
+            <h2 className="font-heading text-xl font-bold text-leaf">Terminées aujourd’hui</h2>
+            <div className="mt-3 space-y-2">
+              {deliveredJobs.map((j) => (
+                <div key={j.id} className="card flex items-center justify-between gap-3 p-4">
+                  <p className="flex items-center gap-2 text-sm font-medium text-leaf">
+                    <CheckCircle2 className="h-5 w-5 text-emerald-600 flex-shrink-0" />
+                    <span className="truncate">{j.id} · {j.pickup} → {j.customer}</span>
+                  </p>
+                  <span className="font-heading font-bold text-leaf whitespace-nowrap">{formatPrice(j.payout)}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <p className="pb-4 text-center text-xs text-leaf/45">
+          Application livreur Kwata — démonstration. Adresses, codes et gains fictifs ; position simulée, aucun paiement réel.
         </p>
       </div>
     </div>
