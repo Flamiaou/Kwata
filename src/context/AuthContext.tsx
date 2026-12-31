@@ -1,15 +1,22 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import type { Order, OrderItem, SavedAddress, UserProfile, DeliverySlot, UnavailablePreference } from '../types';
 import { loadFromStorage, saveToStorage, removeFromStorage } from '../services/storage';
+import { sha256Hex } from '../services/hash';
 import { DELIVERY_FEE } from '../data/constants';
+import { DEMO_CLIENT_EMAIL, DEMO_CLIENT_PASSWORD_SHA256 } from '../data/demoAccounts';
 import { getProductById } from '../data/products';
 import { getShopById } from '../data/shops';
+
+interface RegisteredUserRecord {
+  profile: UserProfile;
+  passwordHash: string;
+}
 
 interface AuthContextValue {
   user: UserProfile | null;
   isAuthenticated: boolean;
-  login: (email: string, password: string) => { ok: boolean; message?: string };
-  register: (data: { firstName: string; lastName: string; email: string; phone: string; password: string }) => { ok: boolean; message?: string };
+  login: (email: string, password: string) => Promise<{ ok: boolean; message?: string }>;
+  register: (data: { firstName: string; lastName: string; email: string; phone: string; password: string }) => Promise<{ ok: boolean; message?: string }>;
   loginDemo: () => void;
   logout: () => void;
   updateProfile: (patch: Partial<UserProfile>) => void;
@@ -95,42 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { saveToStorage('user', user); }, [user]);
   useEffect(() => { saveToStorage('orders', orders); }, [orders]);
 
-  const login = (email: string, _password: string) => {
-    if (!email.trim()) return { ok: false, message: 'Veuillez saisir votre adresse e-mail.' };
-    // Demo: any credentials "work" - create a lightweight profile if none
-    const existing = loadFromStorage<UserProfile | null>('user', null);
-    if (existing && existing.email.toLowerCase() === email.toLowerCase()) {
-      setUser(existing);
-      return { ok: true };
-    }
-    const nameFromEmail = email.split('@')[0] || 'Client';
-    const profile: UserProfile = {
-      firstName: nameFromEmail.charAt(0).toUpperCase() + nameFromEmail.slice(1, 8),
-      lastName: '',
-      email,
-      phone: '',
-      addresses: [],
-    };
-    setUser(profile);
-    return { ok: true };
-  };
-
-  const register = (data: { firstName: string; lastName: string; email: string; phone: string; password: string }) => {
-    if (!data.email.trim() || !data.firstName.trim()) {
-      return { ok: false, message: 'Veuillez renseigner au moins votre prénom et votre e-mail.' };
-    }
-    const profile: UserProfile = {
-      firstName: data.firstName.trim(),
-      lastName: data.lastName.trim(),
-      email: data.email.trim(),
-      phone: data.phone.trim(),
-      addresses: [],
-    };
-    setUser(profile);
-    return { ok: true };
-  };
-
-  const loginDemo = () => {
+  const activateDemoClient = () => {
     setUser(DEMO_USER);
     setOrders((prev) => {
       if (prev.length > 0) return prev;
@@ -138,6 +110,64 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       saveToStorage('orders', seeded);
       return seeded;
     });
+  };
+
+  const login = async (email: string, password: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) return { ok: false, message: 'Veuillez saisir votre adresse e-mail.' };
+    if (!password) return { ok: false, message: 'Veuillez saisir votre mot de passe.' };
+    const hash = await sha256Hex(password).catch(() => '');
+
+    if (cleanEmail === DEMO_CLIENT_EMAIL.toLowerCase()) {
+      if (hash !== DEMO_CLIENT_PASSWORD_SHA256) {
+        return { ok: false, message: 'Mot de passe incorrect pour le compte utilisateur démo.' };
+      }
+      activateDemoClient();
+      return { ok: true };
+    }
+
+    const registered = loadFromStorage<RegisteredUserRecord[]>('demo_registered_users', []);
+    const found = registered.find((r) => r.profile.email.toLowerCase() === cleanEmail);
+    if (!found) {
+      return { ok: false, message: 'Aucun compte trouvé avec ces identifiants (démo). Créez un compte ou utilisez le compte démo.' };
+    }
+    if (hash !== found.passwordHash) {
+      return { ok: false, message: 'Mot de passe incorrect.' };
+    }
+    setUser(found.profile);
+    return { ok: true };
+  };
+
+  const register = async (data: { firstName: string; lastName: string; email: string; phone: string; password: string }) => {
+    const cleanEmail = data.email.trim().toLowerCase();
+    if (!cleanEmail || !data.firstName.trim()) {
+      return { ok: false, message: 'Veuillez renseigner au moins votre prénom et votre e-mail.' };
+    }
+    if (data.password.length < 4) {
+      return { ok: false, message: 'Mot de passe trop court (4 caractères minimum, démo).' };
+    }
+    if (cleanEmail === DEMO_CLIENT_EMAIL.toLowerCase()) {
+      return { ok: false, message: 'Cet e-mail appartient au compte utilisateur démo. Connectez-vous.' };
+    }
+    const registered = loadFromStorage<RegisteredUserRecord[]>('demo_registered_users', []);
+    if (registered.some((r) => r.profile.email.toLowerCase() === cleanEmail)) {
+      return { ok: false, message: 'Un compte existe déjà avec cet e-mail (démo). Connectez-vous.' };
+    }
+    const profile: UserProfile = {
+      firstName: data.firstName.trim(),
+      lastName: data.lastName.trim(),
+      email: cleanEmail,
+      phone: data.phone.trim(),
+      addresses: [],
+    };
+    const record: RegisteredUserRecord = { profile, passwordHash: await sha256Hex(data.password) };
+    saveToStorage('demo_registered_users', [...registered, record]);
+    setUser(profile);
+    return { ok: true };
+  };
+
+  const loginDemo = () => {
+    activateDemoClient();
   };
 
   const logout = () => {

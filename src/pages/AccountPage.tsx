@@ -39,17 +39,17 @@ export function AccountPage() {
   const [addrCity, setAddrCity] = useState('Lyon');
   const [showAddrForm, setShowAddrForm] = useState(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const res = login(loginEmail, loginPassword);
+    const res = await login(loginEmail, loginPassword);
     if (!res.ok) setError(res.message || 'Connexion impossible.');
   };
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const res = register({ firstName, lastName, email: regEmail, phone: regPhone, password: regPassword });
+    const res = await register({ firstName, lastName, email: regEmail, phone: regPhone, password: regPassword });
     if (!res.ok) setError(res.message || 'Inscription impossible.');
   };
 
@@ -86,6 +86,12 @@ export function AccountPage() {
                 <button type="button" onClick={loginDemo} className="btn-secondary mt-5 !bg-plantain !text-leaf">
                   Utiliser le compte de démonstration
                 </button>
+                <div className="mt-5 rounded-2xl bg-white/10 p-4 text-sm text-white/85">
+                  <p className="font-semibold text-white">Compte utilisateur démo déjà créé :</p>
+                  <p className="mt-1">E-mail : <span className="font-semibold text-plantain">aminata.demo@kwata.fr</span></p>
+                  <p>Mot de passe démo : <span className="font-semibold text-plantain">client123</span></p>
+                  <p className="mt-2 text-xs text-white/60">Le compte livreur se connecte séparément dans l’application livreur.</p>
+                </div>
               </div>
               <p className="mt-6 text-sm text-ink/60 flex items-start gap-2">
                 <Info className="h-4 w-4 mt-0.5 flex-shrink-0" />
@@ -109,7 +115,7 @@ export function AccountPage() {
                   </div>
                   <div>
                     <label className="label-field" htmlFor="loginPassword">Mot de passe</label>
-                    <input id="loginPassword" type="password" className="input-field" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} placeholder="N'importe quel mot de passe (démo)" required />
+                    <input id="loginPassword" type="password" className="input-field" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} placeholder="Mot de passe de votre compte démo" required />
                   </div>
                   <button type="submit" className="btn-primary w-full">Se connecter (démo)</button>
                 </form>

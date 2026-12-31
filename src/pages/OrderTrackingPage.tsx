@@ -95,18 +95,30 @@ export function OrderTrackingPage() {
               })}
             </div>
 
-            {current < STEPS.length - 1 && (
+            {current < STEPS.length - 1 && order.status !== 'delivering' && (
               <div className="mt-8 rounded-2xl bg-sand border border-leaf/10 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <p className="text-sm text-ink/70"><span className="font-semibold text-leaf">Mode démo :</span> simulez l'avancement de la commande.</p>
+                <p className="text-sm text-ink/70"><span className="font-semibold text-leaf">Mode démo :</span> simulez l'avancement de la commande jusqu'à la livraison.</p>
                 <button type="button" onClick={advance} className="btn-secondary !py-2.5 !px-5 text-sm whitespace-nowrap">
                   Simuler l'étape suivante
                 </button>
               </div>
             )}
 
+            {order.status === 'delivering' && (
+              <div className="mt-8 rounded-2xl border border-plantain/40 bg-plantain/10 p-5">
+                <p className="text-sm text-leaf">
+                  <span className="font-semibold">Dernière étape verrouillée 🔒</span>{' '}
+                  Votre commande sera marquée <span className="font-semibold">« Livrée » uniquement quand le livreur validera le code à 4 chiffres</span> dans l’application livreur.
+                </p>
+                <Link to="/livreur" className="btn-secondary mt-4 !py-2.5 !px-5 text-sm">
+                  Ouvrir l’application livreur pour valider le code (démo)
+                </Link>
+              </div>
+            )}
+
             {order.status === 'delivered' && (
               <div className="mt-8 rounded-2xl bg-emerald-50 border border-emerald-100 p-5">
-                <p className="font-semibold text-emerald-800">Commande livrée (démonstration)</p>
+                <p className="font-semibold text-emerald-800">Commande livrée (code validé par le livreur) — démonstration</p>
                 <p className="mt-1 text-sm text-emerald-700">Merci d'avoir utilisé Kwata. Dans la version réelle, vous pourrez noter la livraison et recommander en un clic.</p>
               </div>
             )}

@@ -11,6 +11,7 @@ import {
   Store,
   Clock,
   Navigation,
+  LogOut,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { shops } from '../data/shops';
@@ -18,6 +19,14 @@ import { formatPrice } from '../services/format';
 import { loadFromStorage, saveToStorage } from '../services/storage';
 import { DeliveryMap } from '../components/DeliveryMap';
 import { Logo } from '../components/Logo';
+import {
+  checkCourierLogin,
+  clearCourierSession,
+  getCourierSession,
+  registerCourier,
+  setCourierSession as saveCourierSession,
+  type CourierSession,
+} from '../services/accountAuth';
 import type { Order } from '../types';
 
 type CourierStage = 'offer' | 'accepted' | 'picked_up' | 'delivered';
@@ -129,6 +138,18 @@ export function CourierPage() {
   const [message, setMessage] = useState('');
   const [enteredCode, setEnteredCode] = useState('');
   const [codeError, setCodeError] = useState(false);
+  const [courierSession, setCourierSession] = useState<CourierSession | null>(() => getCourierSession());
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [loginId, setLoginId] = useState('');
+  const [loginPass, setLoginPass] = useState('');
+  const [regName, setRegName] = useState('');
+  const [regPseudo, setRegPseudo] = useState('');
+  const [regPhone, setRegPhone] = useState('');
+  const [regVehicle, setRegVehicle] = useState('Vélo');
+  const [regZone, setRegZone] = useState('Guillotière — Lyon 7e');
+  const [regPass, setRegPass] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
   const mergedRef = useRef(false);
 
   // Persistance locale (démo)
@@ -207,7 +228,144 @@ export function CourierPage() {
     if (next.length === 4) validateCode(job, next);
   };
 
+  const handleCourierLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthLoading(true);
+    const res = await checkCourierLogin(loginId, loginPass);
+    setAuthLoading(false);
+    if (!res.ok || !res.session) {
+      setAuthError(res.message || 'Connexion impossible.');
+      return;
+    }
+    saveCourierSession(res.session);
+    setCourierSession(res.session);
+    setLoginPass('');
+  };
+
+  const handleCourierRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthLoading(true);
+    const res = await registerCourier({
+      name: regName,
+      pseudo: regPseudo,
+      phone: regPhone,
+      vehicle: regVehicle,
+      zone: regZone,
+      password: regPass,
+    });
+    setAuthLoading(false);
+    if (!res.ok || !res.session) {
+      setAuthError(res.message || 'Inscription impossible.');
+      return;
+    }
+    saveCourierSession(res.session);
+    setCourierSession(res.session);
+    setRegPass('');
+  };
+
+  const handleCourierLogout = () => {
+    clearCourierSession();
+    setCourierSession(null);
+    setLoginPass('');
+    setRegPass('');
+    setOnline(true);
+  };
+
   const stepIndex = activeJob ? (activeJob.stage === 'picked_up' ? 1 : 0) : -1;
+
+  if (!courierSession) {
+    return (
+      <div className="bg-sand min-h-screen">
+        <div className="mx-auto max-w-md px-4 py-10 sm:py-14">
+          <div className="card p-6 sm:p-8">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-leaf text-plantain">
+              <Bike className="h-7 w-7" />
+            </div>
+            <h1 className="mt-5 text-center font-heading text-2xl font-extrabold text-leaf">Kwata Livreur</h1>
+            <p className="mt-2 text-center text-sm text-ink/65">
+              Connectez-vous avec votre compte livreur pour accepter des courses.
+            </p>
+
+            <div className="mt-6 flex gap-2 rounded-full bg-sand p-1">
+              <button type="button" onClick={() => { setAuthMode('login'); setAuthError(''); }} className={`flex-1 rounded-full px-4 py-2.5 text-sm font-semibold transition-colors ${authMode === 'login' ? 'bg-white text-leaf shadow-sm' : 'text-leaf/60'}`}>Se connecter</button>
+              <button type="button" onClick={() => { setAuthMode('register'); setAuthError(''); }} className={`flex-1 rounded-full px-4 py-2.5 text-sm font-semibold transition-colors ${authMode === 'register' ? 'bg-white text-leaf shadow-sm' : 'text-leaf/60'}`}>Créer un compte</button>
+            </div>
+
+            {authError && <div className="mt-4 rounded-2xl bg-bissap/5 border border-bissap/15 p-3 text-sm text-bissap">{authError}</div>}
+
+            {authMode === 'login' ? (
+              <form onSubmit={handleCourierLogin} className="mt-5 space-y-4">
+                <div>
+                  <label className="label-field" htmlFor="courier-login-id">Pseudo livreur</label>
+                  <input id="courier-login-id" className="input-field" value={loginId} onChange={(e) => setLoginId(e.target.value)} autoComplete="username" placeholder="Ex. livreur" required />
+                </div>
+                <div>
+                  <label className="label-field" htmlFor="courier-login-pass">Mot de passe</label>
+                  <input id="courier-login-pass" type="password" className="input-field" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} autoComplete="current-password" required />
+                </div>
+                <button type="submit" disabled={authLoading} className="btn-primary w-full">
+                  <Bike className="h-4 w-4" /> {authLoading ? 'Vérification…' : 'Se connecter (démo)'}
+                </button>
+                <div className="rounded-2xl border border-plantain/30 bg-plantain/10 p-4 text-sm text-leaf">
+                  <p className="font-semibold">Compte livreur démo déjà créé :</p>
+                  <p className="mt-1">Pseudo : <span className="font-semibold">livreur</span></p>
+                  <p>Mot de passe démo : <span className="font-semibold">livreur123</span></p>
+                  <p className="mt-1 text-xs text-leaf/60">Démo uniquement — ne réutilisez pas ce mot de passe ailleurs.</p>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleCourierRegister} className="mt-5 space-y-4">
+                <div>
+                  <label className="label-field" htmlFor="courier-reg-name">Nom complet</label>
+                  <input id="courier-reg-name" className="input-field" value={regName} onChange={(e) => setRegName(e.target.value)} required />
+                </div>
+                <div>
+                  <label className="label-field" htmlFor="courier-reg-pseudo">Pseudo livreur</label>
+                  <input id="courier-reg-pseudo" className="input-field" value={regPseudo} onChange={(e) => setRegPseudo(e.target.value)} placeholder="Ex. karim69" required />
+                </div>
+                <div>
+                  <label className="label-field" htmlFor="courier-reg-phone">Téléphone</label>
+                  <input id="courier-reg-phone" type="tel" className="input-field" value={regPhone} onChange={(e) => setRegPhone(e.target.value)} placeholder="06 00 00 00 00" required />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="label-field" htmlFor="courier-reg-vehicle">Véhicule</label>
+                    <select id="courier-reg-vehicle" className="input-field" value={regVehicle} onChange={(e) => setRegVehicle(e.target.value)}>
+                      <option>Vélo</option>
+                      <option>Scooter</option>
+                      <option>Voiture</option>
+                      <option>À pied</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label-field" htmlFor="courier-reg-zone">Zone</label>
+                    <select id="courier-reg-zone" className="input-field" value={regZone} onChange={(e) => setRegZone(e.target.value)}>
+                      <option>Guillotière — Lyon 7e</option>
+                      <option>Lyon 3e — Part-Dieu</option>
+                      <option>Lyon 2e — Centre</option>
+                      <option>Autre secteur pilote</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="label-field" htmlFor="courier-reg-pass">Mot de passe</label>
+                  <input id="courier-reg-pass" type="password" className="input-field" value={regPass} onChange={(e) => setRegPass(e.target.value)} autoComplete="new-password" placeholder="4 caractères minimum (démo)" required />
+                </div>
+                <button type="submit" disabled={authLoading} className="btn-primary w-full">
+                  <CheckCircle2 className="h-4 w-4" /> {authLoading ? 'Création…' : 'Créer mon compte livreur (démo)'}
+                </button>
+                <p className="text-center text-xs text-leaf/50">Compte stocké dans ce navigateur pour la démo — la vraie inscription sera sécurisée avec le backend.</p>
+              </form>
+            )}
+
+            <Link to="/" className="mt-6 block text-center text-sm font-medium text-leaf/60 hover:text-leaf">← Retour au site Kwata</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-sand min-h-screen">
@@ -219,16 +377,30 @@ export function CourierPage() {
               <Logo variant="light" />
               <span className="hidden sm:inline-flex rounded-full bg-plantain px-3 py-1 text-xs font-bold text-leaf">Application livreur</span>
             </Link>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={online}
-              onClick={() => setOnline((v) => !v)}
-              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition-colors ${online ? 'bg-emerald-500 text-white' : 'bg-white/15 text-white/80'}`}
-            >
-              <span className={`h-2.5 w-2.5 rounded-full ${online ? 'bg-white' : 'bg-white/40'}`} />
-              {online ? 'En ligne' : 'Hors ligne'}
-            </button>
+            <div className="flex items-center gap-2 sm:gap-3">
+              <span className="hidden lg:inline text-sm text-white/80">
+                {courierSession.name} <span className="text-white/50">({courierSession.pseudo})</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleCourierLogout}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+                aria-label="Se déconnecter du compte livreur"
+                title="Se déconnecter"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={online}
+                onClick={() => setOnline((v) => !v)}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition-colors ${online ? 'bg-emerald-500 text-white' : 'bg-white/15 text-white/80'}`}
+              >
+                <span className={`h-2.5 w-2.5 rounded-full ${online ? 'bg-white' : 'bg-white/40'}`} />
+                {online ? 'En ligne' : 'Hors ligne'}
+              </button>
+            </div>
           </div>
         </div>
       </div>

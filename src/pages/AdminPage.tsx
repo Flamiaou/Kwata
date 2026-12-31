@@ -472,10 +472,15 @@ export function AdminPage() {
                   ))}
                 </ul>
                 <div className="mt-5 flex flex-wrap gap-3">
-                  {o.status !== 'delivered' && (
+                  {o.status !== 'delivered' && o.status !== 'delivering' && (
                     <button onClick={() => advanceOrder(o)} className="btn-primary !py-2.5 !px-5 text-sm">
                       <CheckCircle2 className="h-4 w-4" /> Passer à : {STATUS_LABELS[STATUS_FLOW[STATUS_FLOW.indexOf(o.status) + 1]].label}
                     </button>
+                  )}
+                  {o.status === 'delivering' && (
+                    <span className="inline-flex items-center gap-2 rounded-full bg-plantain/15 border border-plantain/30 px-4 py-2.5 text-sm font-semibold text-leaf">
+                      🔒 En attente du code validé par le livreur
+                    </span>
                   )}
                   {isRealOrder(o.id) && (
                     <Link to={`/compte/commandes/${o.id}`} className="btn-outline !py-2.5 !px-5 text-sm">
