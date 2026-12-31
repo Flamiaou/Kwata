@@ -147,7 +147,20 @@ export function CourierPage() {
   const [online, setOnline] = useState(true);
   const [jobs, setJobs] = useState<CourierJob[]>(() => {
     const saved = loadFromStorage<CourierJob[]>('courier_app_jobs', []);
-    if (saved.length > 0) return saved;
+    if (saved.length > 0) {
+      // Dédoublonner par id et réconcilier les anciens jobs sauvegardés avec la commande réelle :
+      // si la commande est repassée en livraison, le job ne peut pas rester « terminé ».
+      const deduped = saved.filter((j, i) => saved.findIndex((x) => x.id === j.id) === i);
+      return deduped.map((j) => {
+        const linkedId = j.clientOrderId || j.id;
+        const o = authOrders.find((x) => x.id === linkedId);
+        if (!o) return j;
+        let stage = j.stage;
+        if (o.status === 'delivering' && j.stage === 'delivered') stage = 'picked_up';
+        else if (o.status === 'delivered') stage = 'delivered';
+        return { ...j, clientOrderId: o.id, stage, payout: payoutForOrder(o.total), orderTotal: o.total };
+      });
+    }
     return [...authOrders.map(orderToJob), ...SEED_JOBS];
   });
   const [message, setMessage] = useState('');
@@ -202,21 +215,26 @@ export function CourierPage() {
     let changed = false;
     let reactivated = false;
     let next = jobs.map((j) => {
-      if (!j.clientOrderId) return j;
-      const o = authOrders.find((x) => x.id === j.clientOrderId);
+      const linkedId = j.clientOrderId || j.id;
+      const o = authOrders.find((x) => x.id === linkedId);
       if (!o) return j;
       if (o.status === 'delivering' && j.stage === 'delivered') {
         changed = true;
         reactivated = true;
-        return { ...j, stage: 'picked_up' as CourierStage };
+        return { ...j, clientOrderId: o.id, stage: 'picked_up' as CourierStage, payout: payoutForOrder(o.total), orderTotal: o.total };
       }
       if (o.status === 'delivered' && j.stage !== 'delivered') {
         changed = true;
-        return { ...j, stage: 'delivered' as CourierStage };
+        return { ...j, clientOrderId: o.id, stage: 'delivered' as CourierStage, payout: payoutForOrder(o.total), orderTotal: o.total };
+      }
+      // Ancien job sauvegardé sans lien explicite : on le rattache à sa commande et on recalcule le gain
+      if (!j.clientOrderId || j.payout !== payoutForOrder(o.total)) {
+        changed = true;
+        return { ...j, clientOrderId: o.id, payout: payoutForOrder(o.total), orderTotal: o.total };
       }
       return j;
     });
-    const missing = authOrders.filter((o) => !next.some((j) => j.clientOrderId === o.id));
+    const missing = authOrders.filter((o) => !next.some((j) => (j.clientOrderId || j.id) === o.id));
     if (missing.length > 0) {
       changed = true;
       next = [...missing.map(orderToJob), ...next];
